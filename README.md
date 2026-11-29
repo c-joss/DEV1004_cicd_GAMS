@@ -1,0 +1,212 @@
+# GAMS CI/CD Pipeline
+
+## Courtney Macgregor
+
+### Related repositories:
+
+- Backend: [https://github.com/c-joss/DEV1004_cicd_backend_GAMS](https://github.com/c-joss/DEV1004_cicd_backend_GAMS)
+- Frontend: [https://github.com/c-joss/DEV1004_cicd_frontend_GAMS](https://github.com/c-joss/DEV1004_cicd_frontend_GAMS)
+
+### Live deployments:
+
+- Frontend (Netlify):
+- Backend API (Render):
+
+## Project Overview
+
+**Notes**
+
+## Table of Contents
+
+1. [Technologies](#1-technologies)
+2. [Pipeline Architecture](#2-pipeline-architecture)
+3. [Repository Structure](#3-repository-structure)
+4. [Workflow Triggers](#4-workflow-triggers)
+5. [Continuous Integration: Lint & Test](#5-continuous-integration-lint--test)
+6. [Continuous Deployment](#6-continuous-deployment)
+7. [Environment Variables & Secrets](#7-environment-variables--secrets)
+8. [Optimisation & DRY](#8-optimisation--dry)
+9. [Deployment Revisions & Rollback](#9-deployment-revisions--rollback)
+10. [Tool Choices & Alternatives](#10-tool-choices--alternatives)
+11. [Problems Solved Along the Way](#11-problems-solved-along-the-way)
+12. [Getting Started](#12-getting-started)
+13. [Conclusion](#13-conclusion)
+14. [References](#14-references)
+
+---
+
+## 1. Technologies
+
+| Technology                         | Purpose in this project                                                                                      |
+| :--------------------------------- | :----------------------------------------------------------------------------------------------------------- |
+| **GitHub Actions**                 | Runs lint and tests automatically on push, PR, schedule and manual triggers                                  |
+| **MongoDB (service container)**    | Temporary, password-protected test database created for each test job, then deleted                          |
+| **Docker**                         |                                                                                                              |
+| **Docker Hub**                     |                                                                                                              |
+| **Render**                         |                                                                                                              |
+| **Netlify**                        |                                                                                                              |
+| **MongoDB Atlas**                  |                                                                                                              |
+| **GitHub Secrets & Environments**  |                                                                                                              |
+| **Jest / Supertest**               | Backend test suite (37 tests: auth, items, contracts, watchlist) that sends real requests to the Express app |
+| **Vitest / React Testing Library** |                                                                                                              |
+
+## 2. Pipeline Architecture
+
+### Pipeline Flow
+
+_Diagram to be added._
+
+### Service View
+
+_Diagram to be added._
+
+### Environments View
+
+_Diagram to be added._
+
+**Notes**
+
+## 3. Repository Structure
+
+```
+DEV1004_cicd_GAMS/
+├── README.md
+├── diagrams/
+├── screenshots/
+├── DEV1004_cicd_backend_GAMS/
+│   ├── .github/
+│   │   └── workflows/
+│   │       └── ci.yml
+│   ├── .nvmrc
+│   ├── Dockerfile
+│   ├── .dockerignore
+│   └── src/
+└── DEV1004_cicd_frontend_GAMS/
+    ├── .github/
+    │   └── workflows/
+    ├── .nvmrc
+    └── src/
+```
+
+## 4. Workflow Triggers
+
+| Trigger             | Workflow | Condition / filter                                     | Why it's there                                                                                                |
+| :------------------ | :------- | :----------------------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
+| `push`              | ci.yml   | main only; `paths-ignore` skips `.md` files and `img/` | Checks every change that lands on main; no wasted runs for doc-only edits                                     |
+| `pull_request`      | ci.yml   | PRs into main                                          | Catches problems before code is merged                                                                        |
+| `schedule`          | ci.yml   | `0 18 * * 0` (18:00 UTC Sun = 4am Mon Brisbane)        | Weekly run catches breakage from environment changes (runner, Mongo image) even with no pushes; cron uses UTC |
+| `workflow_dispatch` | ci.yml   | Manual "Run workflow" button                           | Rerun on demand, e.g. after changing secrets                                                                  |
+| `needs`             | ci.yml   | `test` needs `lint`                                    | No point running slower tests if code fails lint                                                              |
+| `workflow_call`     |          |                                                        |                                                                                                               |
+| `workflow_run`      |          |                                                        |                                                                                                               |
+| `if:` conditions    |          |                                                        |                                                                                                               |
+
+**Notes**
+
+## 5. Continuous Integration: Lint & Test
+
+### Backend
+
+**Notes**
+
+- Lint runs ESLint on every push and PR
+- Tests only run if lint passes
+- A temporary MongoDB is created for each test run, then deleted
+- The test database has a username and password stored in GitHub secrets
+- Secrets are hidden as `***` in the logs
+- Tests never touch the real database
+
+![Lint passing](screenshots/backend-ci-lint-passing.png)
+![Tests passing against the MongoDB service container](screenshots/backend-ci-tests-passing.png)
+![Test database credentials masked in the logs](screenshots/backend-ci-test-db-credentials-masked.png)
+
+### Frontend
+
+**Notes**
+
+## 6. Continuous Deployment
+
+### Backend (Docker Hub → Render)
+
+**Notes**
+
+### Frontend (Netlify)
+
+**Notes**
+
+## 7. Environment Variables & Secrets
+
+| Variable / Secret  | Stored in               | Used by                  | Purpose                                                          |
+| :----------------- | :---------------------- | :----------------------- | :--------------------------------------------------------------- |
+| `NODE_ENV`         | ci.yml (workflow `env`) | All jobs                 | Tells the app it's running in test mode                          |
+| `TEST_DB_USER`     | GitHub repo secret      | Mongo service + test job | Username for the test database                                   |
+| `TEST_DB_PASSWORD` | GitHub repo secret      | Mongo service + test job | Password for the test database (random hex)                      |
+| `TEST_JWT_SECRET`  | GitHub repo secret      | Test job                 | Signs login tokens during tests; separate from production secret |
+| `MONGODB_URI`      |                         |                          |                                                                  |
+| `JWT_SECRET`       |                         |                          |                                                                  |
+| `VITE_API_URL`     |                         |                          |                                                                  |
+
+**Notes**
+
+## 8. Optimisation & DRY
+
+**Notes**
+
+- `.nvmrc` pins Node 22; CI reads it with `node-version-file`, so local and CI use the same version
+- `concurrency` stops old runs when I push again
+- `cache: npm` makes installs faster
+- `NODE_ENV` is set once and shared by all jobs
+
+## 9. Deployment Revisions & Rollback
+
+**Notes**
+
+## 10. Tool Choices & Alternatives
+
+### CI/CD platform
+
+| Criteria | GitHub Actions | Jenkins | GitLab CI | CircleCI |
+| :------- | :------------- | :------ | :-------- | :------- |
+|          |                |         |           |          |
+
+### Backend hosting
+
+| Criteria | Render | Google Cloud Run | Heroku |
+| :------- | :----- | :--------------- | :----- |
+|          |        |                  |        |
+
+### Frontend hosting
+
+| Criteria | Netlify | Vercel | GitHub Pages |
+| :------- | :------ | :----- | :----------- |
+|          |         |        |              |
+
+### Container registry
+
+| Criteria | Docker Hub | GitHub Container Registry |
+| :------- | :--------- | :------------------------ |
+|          |            |                           |
+
+**Notes**
+
+## 11. Problems Solved Along the Way
+
+| Problem                                                 | Cause                                                       | Fix                                                                       |
+| :------------------------------------------------------ | :---------------------------------------------------------- | :------------------------------------------------------------------------ |
+| Frontend build failed with "Cannot find native binding" | Local Node 20.17 too old for Vite 8 (needs 20.19+ / 22.12+) | Switched to Node 22 with nvm; pinned it in `.nvmrc` so local and CI match |
+| GitHub rejected the workflow: "Invalid workflow file"   | `test:` job indented outside `jobs:`                        | Lined `test:` up with `lint:` (2 spaces)                                  |
+| Tests failed in CI with "Invalid scheme" and timeouts   | No database in CI, so `MONGODB_URI` was empty               | Added a MongoDB service container and set `MONGODB_URI` to point at it    |
+
+## 12. Getting Started
+
+### Prerequisites
+
+| Account / Software | Purpose |
+| :----------------- | :------ |
+|                    |         |
+
+### Setup
+
+## 13. Conclusion
+
+## 14. References
