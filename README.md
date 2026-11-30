@@ -48,7 +48,7 @@
 | **MongoDB Atlas**                  |                                                                                                              |
 | **GitHub Secrets & Environments**  |                                                                                                              |
 | **Jest / Supertest**               | Backend test suite (37 tests: auth, items, contracts, watchlist) that sends real requests to the Express app |
-| **Vitest / React Testing Library** |                                                                                                              |
+| **Vitest / React Testing Library** | Frontend test suite (37 tests across 11 files) that renders components in a simulated browser                |
 | **jest-junit**                     | Saves backend test results as an XML file that other tools can read                                          |
 | **dorny/test-reporter**            | Turns the XML results into a readable test report on the run page                                            |
 
@@ -132,6 +132,16 @@ DEV1004_cicd_GAMS/
 ### Frontend
 
 **Notes**
+
+- Same lint → test pattern as the backend
+- No database needed, since components are tested in a simulated browser (jsdom)
+- Vitest has a built-in JUnit reporter, so no extra package was needed
+- Custom log and XML results uploaded as `frontend-test-logs`, kept for 90 days
+- Test report shows all 11 test files with pass counts and times
+
+![Frontend lint passing](screenshots/frontend-ci-lint-passing.png)
+![Frontend test report](screenshots/frontend-ci-test-report.png)
+![Frontend test logs saved as an artifact](screenshots/frontend-ci-artifacts.png)
 
 ## 6. Continuous Deployment
 
