@@ -49,6 +49,8 @@
 | **GitHub Secrets & Environments**  |                                                                                                              |
 | **Jest / Supertest**               | Backend test suite (37 tests: auth, items, contracts, watchlist) that sends real requests to the Express app |
 | **Vitest / React Testing Library** |                                                                                                              |
+| **jest-junit**                     | Saves backend test results as an XML file that other tools can read                                          |
+| **dorny/test-reporter**            | Turns the XML results into a readable test report on the run page                                            |
 
 ## 2. Pipeline Architecture
 
@@ -99,7 +101,7 @@ DEV1004_cicd_GAMS/
 | `needs`             | ci.yml   | `test` needs `lint`                                    | No point running slower tests if code fails lint                                                              |
 | `workflow_call`     |          |                                                        |                                                                                                               |
 | `workflow_run`      |          |                                                        |                                                                                                               |
-| `if:` conditions    |          |                                                        |                                                                                                               |
+| `if:` conditions    | ci.yml   | `if: always()` on upload and report steps              | Logs and report are still saved when tests fail, which is when they're most needed                            |
 
 **Notes**
 
@@ -115,10 +117,17 @@ DEV1004_cicd_GAMS/
 - The test database has a username and password stored in GitHub secrets
 - Secrets are hidden as `***` in the logs
 - Tests never touch the real database
+- Each test run writes a custom log with a header: commit, branch, trigger, run link and date
+- Results are also saved as XML (`jest-junit`)
+- Logs are uploaded as an artifact called `backend-test-logs`, kept for 90 days
+- A test report on the run page lists every test suite with pass counts and times
 
 ![Lint passing](screenshots/backend-ci-lint-passing.png)
 ![Tests passing against the MongoDB service container](screenshots/backend-ci-tests-passing.png)
 ![Test database credentials masked in the logs](screenshots/backend-ci-test-db-credentials-masked.png)
+![Test logs saved as an artifact](screenshots/backend-ci-artifacts.png)
+![Custom test log file](screenshots/backend-ci-test-log-file.png)
+![Test report](screenshots/backend-ci-test-report.png)
 
 ### Frontend
 
@@ -147,6 +156,8 @@ DEV1004_cicd_GAMS/
 | `VITE_API_URL`     |                         |                          |                                                                  |
 
 **Notes**
+
+- Workflow `permissions` limited to `contents: read` and `checks: write`, only what it needs
 
 ## 8. Optimisation & DRY
 
@@ -191,11 +202,13 @@ DEV1004_cicd_GAMS/
 
 ## 11. Problems Solved Along the Way
 
-| Problem                                                 | Cause                                                       | Fix                                                                       |
-| :------------------------------------------------------ | :---------------------------------------------------------- | :------------------------------------------------------------------------ |
-| Frontend build failed with "Cannot find native binding" | Local Node 20.17 too old for Vite 8 (needs 20.19+ / 22.12+) | Switched to Node 22 with nvm; pinned it in `.nvmrc` so local and CI match |
-| GitHub rejected the workflow: "Invalid workflow file"   | `test:` job indented outside `jobs:`                        | Lined `test:` up with `lint:` (2 spaces)                                  |
-| Tests failed in CI with "Invalid scheme" and timeouts   | No database in CI, so `MONGODB_URI` was empty               | Added a MongoDB service container and set `MONGODB_URI` to point at it    |
+| Problem                                                 | Cause                                                       | Fix                                                                                          |
+| :------------------------------------------------------ | :---------------------------------------------------------- | :------------------------------------------------------------------------------------------- |
+| Frontend build failed with "Cannot find native binding" | Local Node 20.17 too old for Vite 8 (needs 20.19+ / 22.12+) | Switched to Node 22 with nvm; pinned it in `.nvmrc` so local and CI match                    |
+| GitHub rejected the workflow: "Invalid workflow file"   | `test:` job indented outside `jobs:`                        | Lined `test:` up with `lint:` (2 spaces)                                                     |
+| Tests failed in CI with "Invalid scheme" and timeouts   | No database in CI, so `MONGODB_URI` was empty               | Added a MongoDB service container and set `MONGODB_URI` to point at it                       |
+| Test log showed `Branch: 2/merge` instead of my branch  | On pull requests, `GITHUB_REF_NAME` is the PR's merge ref   | Used `${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}` to show the real branch, falling back for pushes |
+| Warning: Node.js 20 is deprecated                       | `dorny/test-reporter@v2` was built for Node 20              | Upgraded to `@v3`, which runs on Node 24                                                     |
 
 ## 12. Getting Started
 
