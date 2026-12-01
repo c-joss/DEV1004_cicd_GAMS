@@ -42,11 +42,11 @@
 | **GitHub Actions**                 | Runs lint and tests automatically on push, PR, schedule and manual triggers                                  |
 | **MongoDB (service container)**    | Temporary, password-protected test database created for each test job, then deleted                          |
 | **Docker**                         |                                                                                                              |
-| **Docker Hub**                     |                                                                                                              |
+| **Docker Hub**                     | Stores the backend images built by GitHub Actions (`courtney90/gams-cicd-backend`)                           |
 | **Render**                         |                                                                                                              |
 | **Netlify**                        |                                                                                                              |
-| **MongoDB Atlas**                  |                                                                                                              |
-| **GitHub Secrets & Environments**  |                                                                                                              |
+| **MongoDB Atlas**                  | Cloud-hosted production database (free M0 cluster, its own project `GAMS-CICD`)                              |
+| **GitHub Secrets & Environments**  | Store credentials securely; the `production` environment requires my approval before deploying               |
 | **Jest / Supertest**               | Backend test suite (37 tests: auth, items, contracts, watchlist) that sends real requests to the Express app |
 | **Vitest / React Testing Library** | Frontend test suite (37 tests across 11 files) that renders components in a simulated browser                |
 | **jest-junit**                     | Saves backend test results as an XML file that other tools can read                                          |
@@ -138,12 +138,19 @@ DEV1004_cicd_GAMS/
 - Vitest has a built-in JUnit reporter, so no extra package was needed
 - Custom log and XML results uploaded as `frontend-test-logs`, kept for 90 days
 - Test report shows all 11 test files with pass counts and times
+- Build job runs only after lint and tests pass (Lint → Test → Build)
+- `NODE_ENV=production` is set on the build step only, so `npm ci` still installs Vite (a devDependency)
+- Production build saved as `frontend-dist` artifact (7 days) for the deploy workflow to reuse
 
 ![Frontend lint passing](screenshots/frontend-ci-lint-passing.png)
 ![Frontend test report](screenshots/frontend-ci-test-report.png)
 ![Frontend test logs saved as an artifact](screenshots/frontend-ci-artifacts.png)
 
 ## 6. Continuous Deployment
+
+**Notes**
+
+- Continuous delivery, not fully automatic deployment: the `production` environment pauses deploys until I approve them
 
 ### Backend (Docker Hub → Render)
 
@@ -155,19 +162,29 @@ DEV1004_cicd_GAMS/
 
 ## 7. Environment Variables & Secrets
 
-| Variable / Secret  | Stored in               | Used by                  | Purpose                                                          |
-| :----------------- | :---------------------- | :----------------------- | :--------------------------------------------------------------- |
-| `NODE_ENV`         | ci.yml (workflow `env`) | All jobs                 | Tells the app it's running in test mode                          |
-| `TEST_DB_USER`     | GitHub repo secret      | Mongo service + test job | Username for the test database                                   |
-| `TEST_DB_PASSWORD` | GitHub repo secret      | Mongo service + test job | Password for the test database (random hex)                      |
-| `TEST_JWT_SECRET`  | GitHub repo secret      | Test job                 | Signs login tokens during tests; separate from production secret |
-| `MONGODB_URI`      |                         |                          |                                                                  |
-| `JWT_SECRET`       |                         |                          |                                                                  |
-| `VITE_API_URL`     |                         |                          |                                                                  |
+| Variable / Secret    | Stored in               | Used by                  | Purpose                                                          |
+| :------------------- | :---------------------- | :----------------------- | :--------------------------------------------------------------- |
+| `NODE_ENV`           | ci.yml (workflow `env`) | All jobs                 | Tells the app it's running in test mode                          |
+| `TEST_DB_USER`       | GitHub repo secret      | Mongo service + test job | Username for the test database                                   |
+| `TEST_DB_PASSWORD`   | GitHub repo secret      | Mongo service + test job | Password for the test database (random hex)                      |
+| `TEST_JWT_SECRET`    | GitHub repo secret      | Test job                 | Signs login tokens during tests; separate from production secret |
+| `MONGODB_URI`        |                         |                          |                                                                  |
+| `JWT_SECRET`         |                         |                          |                                                                  |
+| `VITE_API_URL`       |                         |                          |                                                                  |
+| `DOCKERHUB_USERNAME` | GitHub repo variable    | Deploy workflow          | Docker Hub account to push to (public info, so a variable)       |
+| `DOCKERHUB_REPO`     | GitHub repo variable    | Deploy workflow          | Docker Hub repository name (public info, so a variable)          |
+| `DOCKERHUB_TOKEN`    | GitHub repo secret      | Deploy workflow          | Logs in to Docker Hub; Read & Write only, expires after 90 days  |
 
 **Notes**
 
 - Workflow `permissions` limited to `contents: read` and `checks: write`, only what it needs
+- Public values (username, repo name) are variables; anything that grants access is a secret
+- Docker Hub login uses an access token, not my password, so it can be limited and revoked
+- Production database is in its own Atlas project, separate from earlier assessments
+- App database user `gams_prod_user` only has read/write access, not admin
+- Atlas allows `0.0.0.0/0` because Render's free tier has no fixed IP; the database is still protected by username and password
+- `production` environment on both repos: deploys wait for my approval, and only `main` can deploy
+- Admin bypass turned off, so the approval step can't be skipped
 
 ## 8. Optimisation & DRY
 
@@ -212,13 +229,15 @@ DEV1004_cicd_GAMS/
 
 ## 11. Problems Solved Along the Way
 
-| Problem                                                 | Cause                                                       | Fix                                                                                          |
-| :------------------------------------------------------ | :---------------------------------------------------------- | :------------------------------------------------------------------------------------------- |
-| Frontend build failed with "Cannot find native binding" | Local Node 20.17 too old for Vite 8 (needs 20.19+ / 22.12+) | Switched to Node 22 with nvm; pinned it in `.nvmrc` so local and CI match                    |
-| GitHub rejected the workflow: "Invalid workflow file"   | `test:` job indented outside `jobs:`                        | Lined `test:` up with `lint:` (2 spaces)                                                     |
-| Tests failed in CI with "Invalid scheme" and timeouts   | No database in CI, so `MONGODB_URI` was empty               | Added a MongoDB service container and set `MONGODB_URI` to point at it                       |
-| Test log showed `Branch: 2/merge` instead of my branch  | On pull requests, `GITHUB_REF_NAME` is the PR's merge ref   | Used `${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}` to show the real branch, falling back for pushes |
-| Warning: Node.js 20 is deprecated                       | `dorny/test-reporter@v2` was built for Node 20              | Upgraded to `@v3`, which runs on Node 24                                                     |
+| Problem                                                    | Cause                                                                                   | Fix                                                                                              |
+| :--------------------------------------------------------- | :-------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------- |
+| Frontend build failed with "Cannot find native binding"    | Local Node 20.17 too old for Vite 8 (needs 20.19+ / 22.12+)                             | Switched to Node 22 with nvm; pinned it in `.nvmrc` so local and CI match                        |
+| GitHub rejected the workflow: "Invalid workflow file"      | `test:` job indented outside `jobs:`                                                    | Lined `test:` up with `lint:` (2 spaces)                                                         |
+| Tests failed in CI with "Invalid scheme" and timeouts      | No database in CI, so `MONGODB_URI` was empty                                           | Added a MongoDB service container and set `MONGODB_URI` to point at it                           |
+| Test log showed `Branch: 2/merge` instead of my branch     | On pull requests, `GITHUB_REF_NAME` is the PR's merge ref                               | Used `${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}` to show the real branch, falling back for pushes     |
+| Warning: Node.js 20 is deprecated                          | `dorny/test-reporter@v2` was built for Node 20                                          | Upgraded to `@v3`, which runs on Node 24                                                         |
+| Couldn't create a free Atlas cluster                       | Atlas only allows one free cluster per project, and my existing project already had one | Created a new project (`GAMS-CICD`) for this pipeline, which also keeps production data separate |
+| Atlas auto-created a database user with Atlas Admin access | Quick setup gives the first user full admin rights                                      | Deleted it and created `gams_prod_user` with read/write access only                              |
 
 ## 12. Getting Started
 
