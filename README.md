@@ -41,9 +41,9 @@
 | :--------------------------------- | :----------------------------------------------------------------------------------------------------------- |
 | **GitHub Actions**                 | Runs lint and tests automatically on push, PR, schedule and manual triggers                                  |
 | **MongoDB (service container)**    | Temporary, password-protected test database created for each test job, then deleted                          |
-| **Docker**                         |                                                                                                              |
+| **Docker**                         | Packages the backend into an image so it runs the same in CI and on Render                                   |
 | **Docker Hub**                     | Stores the backend images built by GitHub Actions (`courtney90/gams-cicd-backend`)                           |
-| **Render**                         |                                                                                                              |
+| **Render**                         | Hosts the backend container (free web service, Singapore region)                                             |
 | **Netlify**                        |                                                                                                              |
 | **MongoDB Atlas**                  | Cloud-hosted production database (free M0 cluster, its own project `GAMS-CICD`)                              |
 | **GitHub Secrets & Environments**  | Store credentials securely; the `production` environment requires my approval before deploying               |
@@ -79,6 +79,7 @@ DEV1004_cicd_GAMS/
 │   ├── .github/
 │   │   └── workflows/
 │   │       └── ci.yml
+│   │       └── deploy.yml
 │   ├── .nvmrc
 │   ├── Dockerfile
 │   ├── .dockerignore
@@ -92,16 +93,17 @@ DEV1004_cicd_GAMS/
 
 ## 4. Workflow Triggers
 
-| Trigger             | Workflow | Condition / filter                                     | Why it's there                                                                                                |
-| :------------------ | :------- | :----------------------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
-| `push`              | ci.yml   | main only; `paths-ignore` skips `.md` files and `img/` | Checks every change that lands on main; no wasted runs for doc-only edits                                     |
-| `pull_request`      | ci.yml   | PRs into main                                          | Catches problems before code is merged                                                                        |
-| `schedule`          | ci.yml   | `0 18 * * 0` (18:00 UTC Sun = 4am Mon Brisbane)        | Weekly run catches breakage from environment changes (runner, Mongo image) even with no pushes; cron uses UTC |
-| `workflow_dispatch` | ci.yml   | Manual "Run workflow" button                           | Rerun on demand, e.g. after changing secrets                                                                  |
-| `needs`             | ci.yml   | `test` needs `lint`                                    | No point running slower tests if code fails lint                                                              |
-| `workflow_call`     |          |                                                        |                                                                                                               |
-| `workflow_run`      |          |                                                        |                                                                                                               |
-| `if:` conditions    | ci.yml   | `if: always()` on upload and report steps              | Logs and report are still saved when tests fail, which is when they're most needed                            |
+| Trigger             | Workflow   | Condition / filter                                               | Why it's there                                                                                                |
+| :------------------ | :--------- | :--------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
+| `push`              | ci.yml     | main only; `paths-ignore` skips `.md` files and `img/`           | Checks every change that lands on main; no wasted runs for doc-only edits                                     |
+| `pull_request`      | ci.yml     | PRs into main                                                    | Catches problems before code is merged                                                                        |
+| `schedule`          | ci.yml     | `0 18 * * 0` (18:00 UTC Sun = 4am Mon Brisbane)                  | Weekly run catches breakage from environment changes (runner, Mongo image) even with no pushes; cron uses UTC |
+| `workflow_dispatch` | ci.yml     | Manual "Run workflow" button                                     | Rerun on demand, e.g. after changing secrets                                                                  |
+| `needs`             | ci.yml     | `test` needs `lint`                                              | No point running slower tests if code fails lint                                                              |
+| `workflow_call`     |            |                                                                  |                                                                                                               |
+| `workflow_run`      | deploy.yml | After "Backend CI" completes on `main`, and only if it succeeded | Deploy only ever runs on code that has passed lint and tests                                                  |
+| `if:` conditions    | ci.yml     | `if: always()` on upload and report steps                        | Logs and report are still saved when tests fail, which is when they're most needed                            |
+| `workflow_dispatch` | deploy.yml | Manual "Run workflow" button                                     | Redeploy on demand                                                                                            |
 
 **Notes**
 
@@ -156,24 +158,43 @@ DEV1004_cicd_GAMS/
 
 **Notes**
 
+- Separate `deploy.yml` workflow starts automatically when CI passes on `main`
+- Checks out the exact commit CI tested, not just the newest one
+- Builds the Docker image and pushes it to Docker Hub with three tags: `sha-xxxxxxx`, `1.0.0-prod`, `latest`
+- Deploy job waits for my approval (production environment), then calls Render's deploy hook with the exact `sha-` tag
+- Each deploy writes a summary on the run page: image tag and live URL
+- Live API responds with "Access denied. No token provided.", which shows the app is running and auth is working
+
+![Deploy workflow triggered by CI](screenshots/backend-deploy-workflow-run.png)
+![First image on Docker Hub](screenshots/dockerhub-first-image-tags.png)
+![Deploy waiting for approval](screenshots/backend-deploy-waiting-approval.png)
+![Deploy succeeded](screenshots/backend-deploy-success.png)
+![Render deployed the sha tag](screenshots/render-deploy-sha-tag.png)
+![Render logs: MongoDB connected, service live](screenshots/render-logs-live.png)
+![Live API response](screenshots/render-api-response.png)
+
 ### Frontend (Netlify)
 
 **Notes**
 
 ## 7. Environment Variables & Secrets
 
-| Variable / Secret    | Stored in               | Used by                  | Purpose                                                          |
-| :------------------- | :---------------------- | :----------------------- | :--------------------------------------------------------------- |
-| `NODE_ENV`           | ci.yml (workflow `env`) | All jobs                 | Tells the app it's running in test mode                          |
-| `TEST_DB_USER`       | GitHub repo secret      | Mongo service + test job | Username for the test database                                   |
-| `TEST_DB_PASSWORD`   | GitHub repo secret      | Mongo service + test job | Password for the test database (random hex)                      |
-| `TEST_JWT_SECRET`    | GitHub repo secret      | Test job                 | Signs login tokens during tests; separate from production secret |
-| `MONGODB_URI`        |                         |                          |                                                                  |
-| `JWT_SECRET`         |                         |                          |                                                                  |
-| `VITE_API_URL`       |                         |                          |                                                                  |
-| `DOCKERHUB_USERNAME` | GitHub repo variable    | Deploy workflow          | Docker Hub account to push to (public info, so a variable)       |
-| `DOCKERHUB_REPO`     | GitHub repo variable    | Deploy workflow          | Docker Hub repository name (public info, so a variable)          |
-| `DOCKERHUB_TOKEN`    | GitHub repo secret      | Deploy workflow          | Logs in to Docker Hub; Read & Write only, expires after 90 days  |
+| Variable / Secret        | Stored in                              | Used by                  | Purpose                                                               |
+| :----------------------- | :------------------------------------- | :----------------------- | :-------------------------------------------------------------------- |
+| `NODE_ENV`               | ci.yml (workflow `env`)                | All jobs                 | Tells the app it's running in test mode                               |
+| `TEST_DB_USER`           | GitHub repo secret                     | Mongo service + test job | Username for the test database                                        |
+| `TEST_DB_PASSWORD`       | GitHub repo secret                     | Mongo service + test job | Password for the test database (random hex)                           |
+| `TEST_JWT_SECRET`        | GitHub repo secret                     | Test job                 | Signs login tokens during tests; separate from production secret      |
+| `MONGODB_URI`            | Render environment                     | Live backend             | Atlas connection string for the production database                   |
+| `JWT_SECRET`             | Render environment                     | Live backend             | Signs login tokens in production, different from the test secret      |
+| `VITE_API_URL`           |                                        |                          |                                                                       |
+| `DOCKERHUB_USERNAME`     | GitHub repo variable                   | Deploy workflow          | Docker Hub account to push to (public info, so a variable)            |
+| `DOCKERHUB_REPO`         | GitHub repo variable                   | Deploy workflow          | Docker Hub repository name (public info, so a variable)               |
+| `DOCKERHUB_TOKEN`        | GitHub repo secret                     | Deploy workflow          | Logs in to Docker Hub; Read & Write only, expires after 90 days       |
+| `RENDER_DEPLOY_HOOK_URL` | GitHub `production` environment secret | Deploy job               | Tells Render to deploy a specific image; only readable after approval |
+| `BACKEND_URL`            | GitHub repo variable                   | Deploy job               | Live backend URL, written once and reused                             |
+
+![Render environment variables (values hidden)](screenshots/render-env-vars.png)
 
 **Notes**
 
@@ -194,10 +215,16 @@ DEV1004_cicd_GAMS/
 - `concurrency` stops old runs when I push again
 - `cache: npm` makes installs faster
 - `NODE_ENV` is set once and shared by all jobs
+- `IMAGE` name built once at workflow level from two variables
+- Build job passes the image tag to the deploy job with `outputs`
+- Docker layer cache (`type=gha`): first build 51s, later build 8s with 47% cached
 
 ## 9. Deployment Revisions & Rollback
 
 **Notes**
+
+- Every image is kept on Docker Hub with a unique `sha-` tag matching its commit
+- Render's events list shows which `sha-` tag each deploy used
 
 ## 10. Tool Choices & Alternatives
 
@@ -229,15 +256,17 @@ DEV1004_cicd_GAMS/
 
 ## 11. Problems Solved Along the Way
 
-| Problem                                                    | Cause                                                                                   | Fix                                                                                              |
-| :--------------------------------------------------------- | :-------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------- |
-| Frontend build failed with "Cannot find native binding"    | Local Node 20.17 too old for Vite 8 (needs 20.19+ / 22.12+)                             | Switched to Node 22 with nvm; pinned it in `.nvmrc` so local and CI match                        |
-| GitHub rejected the workflow: "Invalid workflow file"      | `test:` job indented outside `jobs:`                                                    | Lined `test:` up with `lint:` (2 spaces)                                                         |
-| Tests failed in CI with "Invalid scheme" and timeouts      | No database in CI, so `MONGODB_URI` was empty                                           | Added a MongoDB service container and set `MONGODB_URI` to point at it                           |
-| Test log showed `Branch: 2/merge` instead of my branch     | On pull requests, `GITHUB_REF_NAME` is the PR's merge ref                               | Used `${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}` to show the real branch, falling back for pushes     |
-| Warning: Node.js 20 is deprecated                          | `dorny/test-reporter@v2` was built for Node 20                                          | Upgraded to `@v3`, which runs on Node 24                                                         |
-| Couldn't create a free Atlas cluster                       | Atlas only allows one free cluster per project, and my existing project already had one | Created a new project (`GAMS-CICD`) for this pipeline, which also keeps production data separate |
-| Atlas auto-created a database user with Atlas Admin access | Quick setup gives the first user full admin rights                                      | Deleted it and created `gams_prod_user` with read/write access only                              |
+| Problem                                                                                     | Cause                                                                                     | Fix                                                                                                                                |
+| :------------------------------------------------------------------------------------------ | :---------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------- |
+| Frontend build failed with "Cannot find native binding"                                     | Local Node 20.17 too old for Vite 8 (needs 20.19+ / 22.12+)                               | Switched to Node 22 with nvm; pinned it in `.nvmrc` so local and CI match                                                          |
+| GitHub rejected the workflow: "Invalid workflow file"                                       | `test:` job indented outside `jobs:`                                                      | Lined `test:` up with `lint:` (2 spaces)                                                                                           |
+| Tests failed in CI with "Invalid scheme" and timeouts                                       | No database in CI, so `MONGODB_URI` was empty                                             | Added a MongoDB service container and set `MONGODB_URI` to point at it                                                             |
+| Test log showed `Branch: 2/merge` instead of my branch                                      | On pull requests, `GITHUB_REF_NAME` is the PR's merge ref                                 | Used `${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}` to show the real branch, falling back for pushes                                       |
+| Warning: Node.js 20 is deprecated                                                           | `dorny/test-reporter@v2` was built for Node 20                                            | Upgraded to `@v3`, which runs on Node 24                                                                                           |
+| Couldn't create a free Atlas cluster                                                        | Atlas only allows one free cluster per project, and my existing project already had one   | Created a new project (`GAMS-CICD`) for this pipeline, which also keeps production data separate                                   |
+| Atlas auto-created a database user with Atlas Admin access                                  | Quick setup gives the first user full admin rights                                        | Deleted it and created `gams_prod_user` with read/write access only                                                                |
+| Render deploy failed: "Invalid scheme, expected connection string to start with mongodb://" | The `MONGODB_URI` value in Render wasn't pasted in the correct format                     | Re-entered the connection string exactly, starting with `mongodb+srv://` and nothing before it                                     |
+| Render deploy failed: "bad auth : authentication failed"                                    | The password in the connection string didn't match the `gams_prod_user` password in Atlas | Reset the user's password in the GAMS-CICD Atlas project and updated `MONGODB_URI` in Render; logs then showed "MongoDB connected" |
 
 ## 12. Getting Started
 
