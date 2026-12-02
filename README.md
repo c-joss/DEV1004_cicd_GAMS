@@ -9,8 +9,8 @@
 
 ### Live deployments:
 
-- Frontend (Netlify):
-- Backend API (Render):
+- Frontend (Netlify): https://gams-cicd-frontend.netlify.app
+- Backend API (Render): https://gams-cicd-backend.onrender.com
 
 ## Project Overview
 
@@ -44,7 +44,7 @@
 | **Docker**                         | Packages the backend into an image so it runs the same in CI and on Render                                   |
 | **Docker Hub**                     | Stores the backend images built by GitHub Actions (`courtney90/gams-cicd-backend`)                           |
 | **Render**                         | Hosts the backend container (free web service, Singapore region)                                             |
-| **Netlify**                        |                                                                                                              |
+| **Netlify**                        | Hosts the frontend's static production build                                                                 |
 | **MongoDB Atlas**                  | Cloud-hosted production database (free M0 cluster, its own project `GAMS-CICD`)                              |
 | **GitHub Secrets & Environments**  | Store credentials securely; the `production` environment requires my approval before deploying               |
 | **Jest / Supertest**               | Backend test suite (37 tests: auth, items, contracts, watchlist) that sends real requests to the Express app |
@@ -78,7 +78,7 @@ DEV1004_cicd_GAMS/
 ├── DEV1004_cicd_backend_GAMS/
 │   ├── .github/
 │   │   └── workflows/
-│   │       └── ci.yml
+│   │       ├── ci.yml
 │   │       └── deploy.yml
 │   ├── .nvmrc
 │   ├── Dockerfile
@@ -87,23 +87,28 @@ DEV1004_cicd_GAMS/
 └── DEV1004_cicd_frontend_GAMS/
     ├── .github/
     │   └── workflows/
+    │       ├── ci.yml
+    │       └── deploy.yml
+    ├── public/
+    │   └── _redirects
     ├── .nvmrc
     └── src/
 ```
 
 ## 4. Workflow Triggers
 
-| Trigger             | Workflow   | Condition / filter                                               | Why it's there                                                                                                |
-| :------------------ | :--------- | :--------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
-| `push`              | ci.yml     | main only; `paths-ignore` skips `.md` files and `img/`           | Checks every change that lands on main; no wasted runs for doc-only edits                                     |
-| `pull_request`      | ci.yml     | PRs into main                                                    | Catches problems before code is merged                                                                        |
-| `schedule`          | ci.yml     | `0 18 * * 0` (18:00 UTC Sun = 4am Mon Brisbane)                  | Weekly run catches breakage from environment changes (runner, Mongo image) even with no pushes; cron uses UTC |
-| `workflow_dispatch` | ci.yml     | Manual "Run workflow" button                                     | Rerun on demand, e.g. after changing secrets                                                                  |
-| `needs`             | ci.yml     | `test` needs `lint`                                              | No point running slower tests if code fails lint                                                              |
-| `workflow_call`     |            |                                                                  |                                                                                                               |
-| `workflow_run`      | deploy.yml | After "Backend CI" completes on `main`, and only if it succeeded | Deploy only ever runs on code that has passed lint and tests                                                  |
-| `if:` conditions    | ci.yml     | `if: always()` on upload and report steps                        | Logs and report are still saved when tests fail, which is when they're most needed                            |
-| `workflow_dispatch` | deploy.yml | Manual "Run workflow" button                                     | Redeploy on demand                                                                                            |
+| Trigger             | Workflow            | Condition / filter                                                | Why it's there                                                                                                |
+| :------------------ | :------------------ | :---------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
+| `push`              | ci.yml              | main only; `paths-ignore` skips `.md` files and `img/`            | Checks every change that lands on main; no wasted runs for doc-only edits                                     |
+| `pull_request`      | ci.yml              | PRs into main                                                     | Catches problems before code is merged                                                                        |
+| `schedule`          | ci.yml              | `0 18 * * 0` (18:00 UTC Sun = 4am Mon Brisbane)                   | Weekly run catches breakage from environment changes (runner, Mongo image) even with no pushes; cron uses UTC |
+| `workflow_dispatch` | ci.yml              | Manual "Run workflow" button                                      | Rerun on demand, e.g. after changing secrets                                                                  |
+| `needs`             | ci.yml              | `test` needs `lint`                                               | No point running slower tests if code fails lint                                                              |
+| `workflow_call`     |                     |                                                                   |                                                                                                               |
+| `workflow_run`      | backend deploy.yml  | After "Backend CI" completes on `main`, and only if it succeeded  | Deploy only ever runs on code that has passed lint and tests                                                  |
+| `if:` conditions    | ci.yml              | `if: always()` on upload and report steps                         | Logs and report are still saved when tests fail, which is when they're most needed                            |
+| `workflow_dispatch` | backend deploy.yml  | Manual "Run workflow" button                                      | Redeploy on demand                                                                                            |
+| `workflow_run`      | frontend deploy.yml | After "Frontend CI" completes on `main`, and only if it succeeded | Frontend only deploys builds that passed lint, tests and build                                                |
 
 **Notes**
 
@@ -177,6 +182,21 @@ DEV1004_cicd_GAMS/
 
 **Notes**
 
+- Frontend `deploy.yml` starts automatically when Frontend CI passes on `main`
+- Doesn't rebuild: downloads the `frontend-dist` artifact CI already built and tested, so the approved build is exactly what CI produced
+- Only checks out `.nvmrc` (sparse checkout), so Node still comes from one file
+- Waits for my approval (production environment), then deploys with the Netlify CLI (`--prod --no-build`)
+- Each Netlify deploy is labelled with the commit and GitHub run ID
+- `public/_redirects` sends every path to `index.html`, so refreshing a React Router page doesn't 404
+- `VITE_API_URL` is set at build time, so the live frontend calls the Render backend
+- Live test: registered, logged in, and refreshed `/contracts`; network requests go to `onrender.com` with CORS allowed
+
+![Netlify site created](screenshots/netlify-site-overview.png)
+![Frontend deploy succeeded](screenshots/frontend-deploy-success.png)
+![Netlify deploys list](screenshots/netlify-deploys-list.png)
+![Live app on Netlify](screenshots/live-app-working.png)
+![Requests from Netlify to Render](screenshots/live-app-network-requests.png)
+
 ## 7. Environment Variables & Secrets
 
 | Variable / Secret        | Stored in                              | Used by                  | Purpose                                                               |
@@ -187,12 +207,15 @@ DEV1004_cicd_GAMS/
 | `TEST_JWT_SECRET`        | GitHub repo secret                     | Test job                 | Signs login tokens during tests; separate from production secret      |
 | `MONGODB_URI`            | Render environment                     | Live backend             | Atlas connection string for the production database                   |
 | `JWT_SECRET`             | Render environment                     | Live backend             | Signs login tokens in production, different from the test secret      |
-| `VITE_API_URL`           |                                        |                          |                                                                       |
+| `VITE_API_URL`           | GitHub repo variable (frontend)        | Build job                | Backend URL baked into the frontend at build time                     |
 | `DOCKERHUB_USERNAME`     | GitHub repo variable                   | Deploy workflow          | Docker Hub account to push to (public info, so a variable)            |
 | `DOCKERHUB_REPO`         | GitHub repo variable                   | Deploy workflow          | Docker Hub repository name (public info, so a variable)               |
 | `DOCKERHUB_TOKEN`        | GitHub repo secret                     | Deploy workflow          | Logs in to Docker Hub; Read & Write only, expires after 90 days       |
 | `RENDER_DEPLOY_HOOK_URL` | GitHub `production` environment secret | Deploy job               | Tells Render to deploy a specific image; only readable after approval |
 | `BACKEND_URL`            | GitHub repo variable                   | Deploy job               | Live backend URL, written once and reused                             |
+| `NETLIFY_AUTH_TOKEN`     | GitHub `production` environment secret | Deploy job               | Lets the workflow deploy to Netlify; only readable after approval     |
+| `NETLIFY_SITE_ID`        | GitHub repo variable (frontend)        | Deploy job               | Which Netlify site to deploy to (not sensitive on its own)            |
+| `FRONTEND_URL`           | GitHub repo variable (frontend)        | Deploy job               | Live frontend URL, written once and reused                            |
 
 ![Render environment variables (values hidden)](screenshots/render-env-vars.png)
 
@@ -206,6 +229,7 @@ DEV1004_cicd_GAMS/
 - Atlas allows `0.0.0.0/0` because Render's free tier has no fixed IP; the database is still protected by username and password
 - `production` environment on both repos: deploys wait for my approval, and only `main` can deploy
 - Admin bypass turned off, so the approval step can't be skipped
+- Frontend deploy also has `actions: read`, only so it can download the build artifact from the CI run
 
 ## 8. Optimisation & DRY
 
@@ -218,6 +242,7 @@ DEV1004_cicd_GAMS/
 - `IMAGE` name built once at workflow level from two variables
 - Build job passes the image tag to the deploy job with `outputs`
 - Docker layer cache (`type=gha`): first build 51s, later build 8s with 47% cached
+- Frontend deploy reuses CI's `frontend-dist` artifact instead of building twice
 
 ## 9. Deployment Revisions & Rollback
 
@@ -225,6 +250,7 @@ DEV1004_cicd_GAMS/
 
 - Every image is kept on Docker Hub with a unique `sha-` tag matching its commit
 - Render's events list shows which `sha-` tag each deploy used
+- Netlify keeps every deploy, labelled with its commit; any older one can be republished
 
 ## 10. Tool Choices & Alternatives
 
