@@ -79,7 +79,9 @@ DEV1004_cicd_GAMS/
 │   ├── .github/
 │   │   └── workflows/
 │   │       ├── ci.yml
-│   │       └── deploy.yml
+│   │       ├── deploy.yml
+│   │       ├── reusable-node-check.yml
+│   │       └── smoke-test.yml
 │   ├── .nvmrc
 │   ├── Dockerfile
 │   ├── .dockerignore
@@ -97,18 +99,20 @@ DEV1004_cicd_GAMS/
 
 ## 4. Workflow Triggers
 
-| Trigger             | Workflow            | Condition / filter                                                | Why it's there                                                                                                |
-| :------------------ | :------------------ | :---------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
-| `push`              | ci.yml              | main only; `paths-ignore` skips `.md` files and `img/`            | Checks every change that lands on main; no wasted runs for doc-only edits                                     |
-| `pull_request`      | ci.yml              | PRs into main                                                     | Catches problems before code is merged                                                                        |
-| `schedule`          | ci.yml              | `0 18 * * 0` (18:00 UTC Sun = 4am Mon Brisbane)                   | Weekly run catches breakage from environment changes (runner, Mongo image) even with no pushes; cron uses UTC |
-| `workflow_dispatch` | ci.yml              | Manual "Run workflow" button                                      | Rerun on demand, e.g. after changing secrets                                                                  |
-| `needs`             | ci.yml              | `test` needs `lint`                                               | No point running slower tests if code fails lint                                                              |
-| `workflow_call`     |                     |                                                                   |                                                                                                               |
-| `workflow_run`      | backend deploy.yml  | After "Backend CI" completes on `main`, and only if it succeeded  | Deploy only ever runs on code that has passed lint and tests                                                  |
-| `if:` conditions    | ci.yml              | `if: always()` on upload and report steps                         | Logs and report are still saved when tests fail, which is when they're most needed                            |
-| `workflow_dispatch` | backend deploy.yml  | Manual "Run workflow" button                                      | Redeploy on demand                                                                                            |
-| `workflow_run`      | frontend deploy.yml | After "Frontend CI" completes on `main`, and only if it succeeded | Frontend only deploys builds that passed lint, tests and build                                                |
+| Trigger                        | Workflow                | Condition / filter                                                    | Why it's there                                                                                                |
+| :----------------------------- | :---------------------- | :-------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
+| `push`                         | ci.yml                  | main only; `paths-ignore` skips `.md` files and `img/`                | Checks every change that lands on main; no wasted runs for doc-only edits                                     |
+| `pull_request`                 | ci.yml                  | PRs into main                                                         | Catches problems before code is merged                                                                        |
+| `schedule`                     | ci.yml                  | `0 18 * * 0` (18:00 UTC Sun = 4am Mon Brisbane)                       | Weekly run catches breakage from environment changes (runner, Mongo image) even with no pushes; cron uses UTC |
+| `workflow_dispatch`            | ci.yml                  | Manual "Run workflow" button                                          | Rerun on demand, e.g. after changing secrets                                                                  |
+| `needs`                        | ci.yml                  | `test` needs `lint`                                                   | No point running slower tests if code fails lint                                                              |
+| `workflow_call`                | reusable-node-check.yml | Called by the lint job in both repos (frontend calls it across repos) | One definition of "set up Node, install, run a check" shared by the whole project                             |
+| `workflow_run`                 | backend deploy.yml      | After "Backend CI" completes on `main`, and only if it succeeded      | Deploy only ever runs on code that has passed lint and tests                                                  |
+| `if:` conditions               | ci.yml                  | `if: always()` on upload and report steps                             | Logs and report are still saved when tests fail, which is when they're most needed                            |
+| `workflow_run`                 | frontend deploy.yml     | After "Frontend CI" completes on `main`, and only if it succeeded     | Frontend only deploys builds that passed lint, tests and build                                                |
+| `workflow_dispatch` + `inputs` | backend deploy.yml      | Optional `image_tag` input                                            | Leave blank to deploy the latest main; enter an old `sha-` tag to roll back                                   |
+| `workflow_run`                 | smoke-test.yml          | After "Backend Deploy" completes on `main`, and only if it succeeded  | Checks the live API after every deploy, including rollbacks                                                   |
+| `workflow_dispatch`            | smoke-test.yml          | Manual "Run workflow" button                                          | Check the live API on demand                                                                                  |
 
 **Notes**
 
@@ -169,6 +173,10 @@ DEV1004_cicd_GAMS/
 - Deploy job waits for my approval (production environment), then calls Render's deploy hook with the exact `sha-` tag
 - Each deploy writes a summary on the run page: image tag and live URL
 - Live API responds with "Access denied. No token provided.", which shows the app is running and auth is working
+- Smoke test workflow runs after every deploy: retries up to 10 times, 30 seconds apart (Render can take time to switch images or wake up), and passes when the live API returns 401 "Access denied"
+- 401 proves the app is running and auth is working, without storing a real user's password in CI
+- Limitation: the previous version also returns 401, so the smoke test confirms the API is up, not which version is live
+- Full chain: CI → Deploy (approval) → Smoke Test, all linked by `workflow_run`
 
 ![Deploy workflow triggered by CI](screenshots/backend-deploy-workflow-run.png)
 ![First image on Docker Hub](screenshots/dockerhub-first-image-tags.png)
@@ -177,6 +185,8 @@ DEV1004_cicd_GAMS/
 ![Render deployed the sha tag](screenshots/render-deploy-sha-tag.png)
 ![Render logs: MongoDB connected, service live](screenshots/render-logs-live.png)
 ![Live API response](screenshots/render-api-response.png)
+![Workflow chain: CI, Deploy, Smoke Test](screenshots/backend-workflow-chain.png)
+![Smoke test passed](screenshots/backend-smoke-test-passed.png)
 
 ### Frontend (Netlify)
 
@@ -243,6 +253,15 @@ DEV1004_cicd_GAMS/
 - Build job passes the image tag to the deploy job with `outputs`
 - Docker layer cache (`type=gha`): first build 51s, later build 8s with 47% cached
 - Frontend deploy reuses CI's `frontend-dist` artifact instead of building twice
+- Reusable workflow `reusable-node-check.yml` (`workflow_call`) holds the checkout → Node → install → command steps once
+- Backend lint calls it with `./.github/workflows/...`; frontend lint calls the same file from the backend repo (`c-joss/DEV1004_cicd_backend_GAMS/...@main`)
+- Command passed in with `inputs`, then through `env`, which is GitHub's safe pattern for using inputs in `run`
+- Workflow-level `env` isn't passed to called workflows; only `with:` inputs are
+- Trade-off: `@main` means changes to the shared file affect both repos straight away; a larger project would pin a tag or commit SHA
+
+![Backend lint via reusable workflow](screenshots/backend-reusable-workflow-lint.png)
+![Frontend lint via reusable workflow](screenshots/frontend-reusable-workflow-lint.png)
+![Frontend using the backend's workflow file](screenshots/frontend-reusable-workflow-source.png)
 
 ## 9. Deployment Revisions & Rollback
 
@@ -251,6 +270,17 @@ DEV1004_cicd_GAMS/
 - Every image is kept on Docker Hub with a unique `sha-` tag matching its commit
 - Render's events list shows which `sha-` tag each deploy used
 - Netlify keeps every deploy, labelled with its commit; any older one can be republished
+- Rollback: Run workflow with an old tag (e.g. `sha-d6b7d64`); the build is skipped and that exact image is redeployed
+- A "Check image exists" step (`docker manifest inspect`) stops typos before Render is touched
+- Rollbacks still go through the production approval gate
+- Summary labels each deploy "Rollback" or "Release"
+- Tested: rolled back to `sha-d6b7d64`, then forward to `sha-d9c6f5d`; Render showed both
+- Rolling back and forward are the same action with a different tag, and take seconds because nothing is rebuilt
+
+![Rollback: entering an old image tag](screenshots/backend-rollback-run-input.png)
+![Rollback run: build skipped, waiting for approval](screenshots/backend-rollback-waiting.png)
+![Rollback succeeded](screenshots/backend-rollback-success.png)
+![Render showing the rollback](screenshots/render-rollback-event.png)
 
 ## 10. Tool Choices & Alternatives
 
