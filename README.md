@@ -292,29 +292,46 @@ DEV1004_cicd_GAMS/
 
 ### CI/CD platform
 
-| Criteria | GitHub Actions | Jenkins | GitLab CI | CircleCI |
-| :------- | :------------- | :------ | :-------- | :------- |
-|          |                |         |           |          |
+| Criteria          | GitHub Actions                                                             | Jenkins                                                             | GitLab CI                                                                                                                   | CircleCI                                                                                                         |
+| :---------------- | :------------------------------------------------------------------------- | :------------------------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------- |
+| Cost              | Standard GitHub-hosted runners are free for public repos (GitHub, n.d.-b). | Free, open-source software; I’d still need somewhere to run it.     | Free includes 400 compute minutes per top-level group per month (GitLab, n.d.-a).                                           | Free includes 30,000 credits per month. How many build minutes that buys depends on the runner (CircleCI, n.d.). |
+| Hosting and setup | GitHub hosts the runners; no CI server to install.                         | I’d install, update and maintain the server and its plugins.        | GitLab.com hosts the service and offers runners.                                                                            | CircleCI hosts the service and connects to GitHub.                                                               |
+| Fit with my repos | Workflows, PR checks and deployment approvals sit alongside the code.      | GitHub integration takes extra setup, such as a plugin and webhook. | I could import the repos; GitLab’s built-in CI/CD integration for external GitHub repos is a paid feature (GitLab, n.d.-b). | The code can stay on GitHub, but I’d be configuring another service.                                             |
+
+I chose GitHub Actions because both GAMS repos are already public on GitHub, so I could run CI without paying for standard runner time or maintaining a server. It also let me write the Node setup and lint steps once in the backend repo and call that same workflow from the frontend. The trade-off is that the frontend points to `@main`: that keeps both repos in step, but a change to the shared workflow affects both straight away.
 
 ### Backend hosting
 
-| Criteria | Render | Google Cloud Run | Heroku |
-| :------- | :----- | :--------------- | :----- |
-|          |        |                  |        |
+| Criteria                | Render                                                                                                 | Google Cloud Run                                                                                                                              | Heroku                                                                                                            |
+| :---------------------- | :----------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------- |
+| Free option             | Free web service, subject to usage limits (Render, n.d.-b).                                            | Monthly free allowance, including two million requests under request-based billing; compute has separate limits (Google Cloud, n.d.-b).       | No ongoing free web dyno. Eco costs US$5 per month for 1,000 dyno hours shared across the account (Heroku, 2024). |
+| When the API is idle    | Spins down after 15 minutes without incoming traffic; waking up takes about a minute (Render, n.d.-b). | With the default request-based billing, instances are only charged while handling requests, starting or shutting down (Google Cloud, n.d.-a). | Eco web dynos sleep after inactivity (Heroku, 2024).                                                              |
+| Deploying the image     | Pass the chosen image tag to a deploy hook with `imgURL`.                                              | Deploy the chosen image with `gcloud run deploy --image` (Google Cloud, n.d.-a).                                                              | Push the image to Heroku’s container registry, then release it (Heroku, 2026).                                    |
+| What I’d need to set up | An image-backed web service and a deploy hook.                                                         | A Google Cloud project linked to a billing account; the free tier is applied per billing account (Google Cloud, n.d.-b).                      | A Heroku app, a dyno plan and registry login from CI (Heroku, 2026).                                              |
+
+I chose Render because GitHub Actions can tell it exactly which Docker Hub image to run after I approve the deployment. The free service can be asleep when the smoke test hits `/items`, so the check makes up to 10 attempts, 30 seconds apart, rather than treating the first slow response as a failed release. Render’s built-in rollback on a free web service only reaches the two most recent previous deploys (Render, n.d.-b). My workflow instead checks that the requested `sha-` tag still exists on Docker Hub and redeploys it, so I can go back further without rebuilding the image.
 
 ### Frontend hosting
 
-| Criteria | Netlify | Vercel | GitHub Pages |
-| :------- | :------ | :----- | :----------- |
-|          |         |        |              |
+| Criteria                  | Netlify                                                                                                     | Vercel                                                                                                                 | GitHub Pages                                                                                                      |
+| :------------------------ | :---------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------- |
+| Free option               | The credit-based Free plan includes 300 credits per month (Netlify, n.d.-a).                                | Free Hobby plan for personal, non-commercial projects (Vercel, n.d.-c).                                                | Free for public repos on GitHub Free (GitHub, n.d.-a).                                                            |
+| Limit that matters here   | Each successful production deploy uses 15 credits; traffic draws from the same allowance (Netlify, n.d.-b). | Hobby’s use restriction matters if the app becomes commercial.                                                         | A request for a path with no matching file gets a 404 rather than falling back to the React app (GitHub, n.d.-a). |
+| Refreshing /contracts     | A rule in `public/_redirects` serves `index.html` so React Router can handle the path.                      | A rewrite in `vercel.json` can serve `index.html` for frontend routes (Vercel, n.d.-a).                                | Keeping clean URLs like `/contracts` needs a workaround, such as a custom `404.html`.                             |
+| Deploying a build from CI | The Netlify CLI publishes the downloaded `dist/` folder with `--prod --no-build`.                           | `vercel deploy --prebuilt` expects Vercel’s `.vercel/output` layout, not a plain Vite `dist/` folder (Vercel, n.d.-b). | A Pages workflow can upload the static files as an artifact and deploy them.                                      |
+
+I chose Netlify because the deploy workflow can publish the `frontend-dist` artifact that CI already built, and one `_redirects` rule means refreshing `/contracts` works without changing the app’s URLs. The trade-off is the credit allowance: 300 credits would cover at most 20 successful production deploys if nothing else used credits that month. Keeping approval on the deploy job rather than on CI means I can still lint, test and build a change without spending credits to publish it.
 
 ### Container registry
 
-| Criteria | Docker Hub | GitHub Container Registry |
-| :------- | :--------- | :------------------------ |
-|          |            |                           |
+| Criteria                | Docker Hub                                                                                                                    | GitHub Container Registry                                                                                |
+| :---------------------- | :---------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------- |
+| Cost                    | A free Docker Personal account covers this public image.                                                                      | Public packages are free (GitHub, n.d.-c).                                                               |
+| Pull limits             | Per six hours: 100 unauthenticated pulls per IPv4 address or IPv6 /64, or 200 authenticated pulls on Personal (Docker, n.d.). | Public images can be pulled anonymously. GitHub’s registry docs don’t give a comparable six-hour figure. |
+| Publishing from Actions | The workflow logs in with `DOCKERHUB_USERNAME` and a separate `DOCKERHUB_TOKEN` secret.                                       | The workflow can publish its repo’s image with the built-in `GITHUB_TOKEN` (GitHub, n.d.-d).             |
+| Fit with Render         | Render can pull the public image by tag without a registry login.                                                             | Render also supports public GHCR images, so this wasn’t a Docker Hub-only advantage (Render, n.d.-a).    |
 
-**Notes**
+I chose Docker Hub because I’d used it in earlier work and already knew how to check which tags had been pushed. That gave me a straightforward way to follow a release: the `sha-` tag in the GitHub Actions summary is the same one I can look up on Docker Hub and pass to Render for a rollback. GHCR would have worked too, and it would have meant one less secret to manage. With Docker Hub, I used a separate read/write token with an expiry date instead of putting my account password in CI.
 
 ## 11. Problems Solved Along the Way
 
@@ -343,3 +360,23 @@ DEV1004_cicd_GAMS/
 ## 13. Conclusion
 
 ## 14. References
+
+- CircleCI (n.d.) _Pricing_. Available at: https://circleci.com/pricing/ (Accessed: 5 December 2026).
+- Docker (n.d.) _Docker Hub pull usage and limits_. Available at: https://docs.docker.com/docker-hub/usage/pulls/ (Accessed: 5 December 2026).
+- GitHub (n.d.-a) _Creating a custom 404 page for your GitHub Pages site_. Available at: https://docs.github.com/en/pages/getting-started-with-github-pages/creating-a-custom-404-page-for-your-github-pages-site (Accessed: 5 December 2026).
+- GitHub (n.d.-b) _How use of GitHub Actions is measured_. Available at: https://docs.github.com/en/billing/concepts/product-billing/github-actions (Accessed: 5 December 2026).
+- GitHub (n.d.-c) _How use of GitHub Packages is measured_. Available at: https://docs.github.com/en/billing/concepts/product-billing/github-packages (Accessed: 5 December 2026).
+- GitHub (n.d.-d) _Working with the Container registry_. Available at: https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry (Accessed: 5 December 2026).
+- GitLab (n.d.-a) _Compute minutes_. Available at: https://docs.gitlab.com/ci/pipelines/compute_minutes/ (Accessed: 5 December 2026).
+- GitLab (n.d.-b) _GitLab CI/CD for external repositories_. Available at: https://docs.gitlab.com/ci/ci_cd_for_external_repos/ (Accessed: 5 December 2026).
+- Google Cloud (n.d.-a) _Billing settings for services_. Available at: https://docs.cloud.google.com/run/docs/configuring/billing-settings (Accessed: 5 December 2026).
+- Google Cloud (n.d.-b) _Cloud Run pricing_. Available at: https://cloud.google.com/run/pricing (Accessed: 5 December 2026).
+- Heroku (2024) _Eco dyno hours_. Available at: https://devcenter.heroku.com/articles/eco-dyno-hours (Accessed: 5 December 2026).
+- Heroku (2026) _Container Registry & Runtime (Docker Deploys)_. Available at: https://devcenter.heroku.com/articles/docker (Accessed: 5 December 2026).
+- Netlify (n.d.-a) _Credit-based pricing plans_. Available at: https://docs.netlify.com/manage/accounts-and-billing/billing/billing-for-credit-based-plans/credit-based-pricing-plans/ (Accessed: 5 December 2026).
+- Netlify (n.d.-b) _How credits work_. Available at: https://docs.netlify.com/manage/accounts-and-billing/billing/billing-for-credit-based-plans/how-credits-work/ (Accessed: 5 December 2026).
+- Render (n.d.-a) _Deploy a prebuilt Docker image_. Available at: https://render.com/docs/deploy-an-image (Accessed: 5 December 2026).
+- Render (n.d.-b) _Deploy for free_. Available at: https://render.com/docs/free (Accessed: 5 December 2026).
+- Vercel (n.d.-a) _Rewrites on Vercel_. Available at: https://vercel.com/docs/routing/rewrites (Accessed: 5 December 2026).
+- Vercel (n.d.-b) _vercel deploy_. Available at: https://vercel.com/docs/cli/deploy (Accessed: 5 December 2026).
+- Vercel (n.d.-c) _Vercel Hobby plan_. Available at: https://vercel.com/docs/plans/hobby (Accessed: 5 December 2026).
