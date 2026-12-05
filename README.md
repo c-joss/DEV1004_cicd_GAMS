@@ -422,6 +422,12 @@ To run the pipeline in your own copies of the repos:
 
 ## 13. Conclusion
 
+I started with a working app split across two repos. What I added was a way to check a change in a pull request, then deploy it after it’s merged into `main`. GitHub Actions runs the checks, then waits for my approval before deploying the frontend build to Netlify or the tagged backend image to Render. I also tested the rollback by deploying an older backend image and then moving forward again, without rebuilding either version.
+
+One thing I learned was the difference between knowing the API is running and knowing which version is running. The smoke test gets a `401` with “Access denied” when it calls `/items` without a token. That’s the response I want, but the previous version gives the same answer. The check tells me the API is responding and rejecting the request as expected, not that Render has finished switching to the image I just deployed.
+
+The next change I’d make is to add a `/version` endpoint that returns the commit SHA the backend image was built from. I would keep the existing auth check and have the smoke test confirm that the SHA from `/version` starts with the short SHA in the image tag I chose. That way, whether I’m releasing a new version or rolling back to an older one, the check only passes once the version I chose is actually serving requests.
+
 ## 14. References
 
 - CircleCI (n.d.) _Pricing_. Available at: https://circleci.com/pricing/ (Accessed: 5 December 2026).
