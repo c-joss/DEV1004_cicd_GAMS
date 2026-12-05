@@ -351,9 +351,68 @@ I chose Docker Hub because I’d used it in earlier work and already knew how to
 
 ### Prerequisites
 
-| Account / Software | Purpose |
-| :----------------- | :------ |
-|                    |         |
+| Account / Software                       | Purpose                                                               |
+| :--------------------------------------- | :-------------------------------------------------------------------- |
+| **Git** and a **GitHub** account         | Clone the repos; host the code and run the GitHub Actions workflows   |
+| **Node.js 22** (via **nvm**) and **npm** | Run lint, tests and builds locally; the version is pinned in `.nvmrc` |
+| **MongoDB Atlas** account                | Production database (free M0 cluster)                                 |
+| **Docker Hub** account                   | Stores the backend images; needs a Read & Write access token for CI   |
+| **Render** account                       | Runs the backend container as an image-backed web service             |
+| **Netlify** account                      | Hosts the frontend; needs a personal access token for the Netlify CLI |
+
+Docker doesn't need to be installed locally. GitHub Actions builds and pushes the image.
+
+### Run the app locally
+
+1. Clone both app repos and switch to the pinned Node version:
+
+   ```bash
+   git clone https://github.com/c-joss/DEV1004_cicd_backend_GAMS.git
+   git clone https://github.com/c-joss/DEV1004_cicd_frontend_GAMS.git
+   cd DEV1004_cicd_backend_GAMS
+   nvm install && nvm use
+   ```
+
+2. **Backend:** copy the example env file, then set `MONGODB_URI` (a local or test database, never production) and `JWT_SECRET`. `PORT` defaults to 5000.
+
+   ```bash
+   cp .env.example .env
+   npm ci
+   npm run lint
+   npm test
+   npm run seed    # optional: adds sample data
+   npm run dev
+   ```
+
+   The API runs on `http://localhost:5000`.
+
+3. **Frontend:** in a second terminal:
+
+   ```bash
+   cd DEV1004_cicd_frontend_GAMS
+   nvm use
+   cp .env.example .env    # sets VITE_API_URL=http://localhost:5000
+   npm ci
+   npm run lint
+   npm test -- --run
+   npm run dev
+   ```
+
+### Set up the pipeline
+
+To run the pipeline in your own copies of the repos:
+
+1. **Atlas:** create a project and a free cluster, a database user with read/write access only, and network access for Render. Copy the connection string into a private note, not the repo.
+2. **Render:** create a web service from an existing image (`docker.io/<username>/<repo>:latest`), add `MONGODB_URI`, `JWT_SECRET` and `NODE_ENV=production` as environment variables, and copy the deploy hook URL.
+3. **Netlify:** create a site and a personal access token, and note the site ID.
+4. **GitHub, both repos:** add the secrets and variables listed in [Section 7](#7-environment-variables--secrets). Create a `production` environment with yourself as required reviewer, limited to the `main` branch, and put `RENDER_DEPLOY_HOOK_URL` (backend) and `NETLIFY_AUTH_TOKEN` (frontend) in it as environment secrets.
+5. **Frontend reusable workflow:** in the frontend `ci.yml`, change `c-joss/DEV1004_cicd_backend_GAMS` to your own backend repo.
+
+### Using the pipeline
+
+- **Release:** push or merge to `main`. CI runs, then the deploy workflow waits under **Actions** until you click **Review deployments → Approve and deploy**. For the backend, the smoke test runs automatically afterwards.
+- **Roll back the backend:** go to **Actions → Backend Deploy → Run workflow** and enter an earlier tag, for example `sha-d6b7d64`. The build is skipped, and that image is redeployed after approval.
+- **Run checks on demand:** use **Run workflow** on Backend CI, Frontend CI or Backend Smoke Test.
 
 ### Setup
 
