@@ -14,7 +14,13 @@
 
 ## Project Overview
 
-**Notes**
+I started this project with fresh clones of the two repos for the Guild Availability Management System (GAMS), a MERN app my team and I built for earlier assessments. The backend already had a Dockerfile. I removed its hard-coded LABEL and added src/tests to .dockerignore, but most of my work was setting up how changes to each service get tested and deployed.
+
+GitHub Actions runs lint and tests in both repos without waiting for approval. The backend runs as a container on Render, while the frontend is served as static files on Netlify. For the backend, the pipeline builds the Docker image, tags it with the commit SHA and version, and pushes it to Docker Hub. For the frontend, CI saves the Vite build so the deploy workflow can publish those same files without rebuilding them.
+
+Both deploy workflows pause for my approval. Render deploys the image with the chosen SHA tag, so I can roll back to an earlier version without building another image. After each backend deployment, a smoke test sends a request to /items without a login token. A 401 with "Access denied" counts as a pass: it shows the server is running and the protected route is rejecting unauthenticated requests as it should, without needing a real login.
+
+The application code and workflow files live in the two repos linked above. This repo holds the diagrams, screenshots, and documentation that show how the pipeline fits together.
 
 ## Table of Contents
 
