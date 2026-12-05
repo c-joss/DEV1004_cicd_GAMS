@@ -60,19 +60,25 @@ The application code and workflow files live in the two repos linked above. This
 
 ## 2. Pipeline Architecture
 
+Solid arrows show the main flow, while dashed arrows show where an artifact is passed along, a workflow is reused, or there’s an optional path. Cylinders show stored data, diamonds mark approval gates, and a dashed border marks a temporary environment.
+
 ### Pipeline Flow
 
 ![Pipeline flow diagram](diagrams/pipeline-flow.png)
+
+A push to `main` or a pull request into `main` runs lint and tests in the repo that changed, and the frontend also builds its static files. When CI finishes on `main`, `workflow_run` triggers the deploy workflow, but a release only goes ahead if CI passed and I approve it: the frontend goes to Netlify, while the backend goes to Render and gets a smoke test against the live API.
 
 ### Service View
 
 ![Service view diagram](diagrams/service-view.png)
 
+Changes in the repos trigger the workflows, but GitHub Actions does the work: it publishes the frontend to Netlify, pushes the backend image to Docker Hub, and calls Render’s deploy hook with the `sha-` tag to pull. Once the app is live, GitHub Actions is out of the picture: the browser loads the site from Netlify and calls the API on Render directly.
+
 ### Environments View
 
 ![Environments view diagram](diagrams/environments-view.png)
 
-**Notes**
+The backend tests never touch production data: they use their own secrets and a temporary MongoDB database that’s deleted after each run. Passing CI doesn’t put a change live on its own; both deploy workflows still wait for my approval.
 
 ## 3. Repository Structure
 
@@ -413,8 +419,6 @@ To run the pipeline in your own copies of the repos:
 - **Release:** push or merge to `main`. CI runs, then the deploy workflow waits under **Actions** until you click **Review deployments → Approve and deploy**. For the backend, the smoke test runs automatically afterwards.
 - **Roll back the backend:** go to **Actions → Backend Deploy → Run workflow** and enter an earlier tag, for example `sha-d6b7d64`. The build is skipped, and that image is redeployed after approval.
 - **Run checks on demand:** use **Run workflow** on Backend CI, Frontend CI or Backend Smoke Test.
-
-### Setup
 
 ## 13. Conclusion
 
