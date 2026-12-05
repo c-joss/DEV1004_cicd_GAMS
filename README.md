@@ -56,15 +56,15 @@
 
 ### Pipeline Flow
 
-_Diagram to be added._
+![Pipeline flow diagram](diagrams/pipeline-flow.png)
 
 ### Service View
 
-_Diagram to be added._
+![Service view diagram](diagrams/service-view.png)
 
 ### Environments View
 
-_Diagram to be added._
+![Environments view diagram](diagrams/environments-view.png)
 
 **Notes**
 
