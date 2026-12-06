@@ -139,7 +139,7 @@ When CI finishes on `main`, `workflow_run` starts the deploy workflow, but a nor
 
 Backend CI runs ESLint first and only starts the tests if lint passes. Each test job gets its own password-protected MongoDB database. The username and password come from GitHub secrets and show up as `***` in the logs. The database is deleted when the job finishes, and the tests never touch production data.
 
-Each run writes a test log with the commit, branch, trigger, run link and date in the header, so I can tell which run it came from. `jest-junit` saves the results as XML. CI uploads the log and XML file together as `backend-test-logs` and keeps them for 90 days. I can also see the pass counts and timings for each test suite on the run page without downloading the files.
+Each run writes a test log with the commit, branch, trigger, run link and date in the header, so I can tell which run it came from. `jest-junit` saves the results as XML. CI stores the test log and XML file together as the `backend-test-logs` artifact, so they persist after the runner shuts down and I can download both from the run page. I set it to keep them for 90 days, the longest GitHub allows for a public repo (GitHub, n.d.-f). I can also see the pass counts and timings for each test suite on the run page without downloading the files.
 
 ![Lint passing](screenshots/backend-ci-lint-passing.png)
 
@@ -164,6 +164,10 @@ _The log header shows the commit and trigger. This run was before the branch fix
 ![Test report](screenshots/backend-ci-test-report.png)
 
 _I can see how many tests passed in each suite and how long each suite took._
+
+![Artifact and log retention setting](screenshots/github-artifact-retention.png)
+
+_My repo's artifact and log retention is set to 90 days, the maximum GitHub allows for a public repo._
 
 ### Frontend
 
@@ -293,7 +297,7 @@ I put the production database in its own Atlas project and gave `gams_prod_user`
 
 ## 8. Optimisation & DRY
 
-I used `cache: npm` so later CI runs can reuse package downloads. In CI, `cancel-in-progress: true` cancels an older run when I push again. Deploys use `cancel-in-progress: false` instead, so a second deploy waits rather than cutting the first one off halfway. With Docker’s layer cache (`type=gha`), a later backend build took 8 seconds instead of 51, with 47% cached. The frontend skips a second build altogether: the deploy workflow publishes the `frontend-dist` artifact from CI.
+I used `cache: npm` so later CI runs can reuse package downloads. In CI, `cancel-in-progress: true` cancels an older run when I push again. Deploys use `cancel-in-progress: false` instead, so a second deploy waits rather than cutting the first one off halfway. With Docker’s layer cache (`type=gha`), a later backend build took 8 seconds instead of 51, with 47% cached. CI exports the frontend build as the `frontend-dist` artifact. The separate frontend `deploy.yml` workflow uses the CI run ID to download and publish that same build, so it doesn’t build the frontend twice. CI also exports the test logs as artifacts I can download from the run page.
 
 I pinned Node 22 in `.nvmrc` and used `node-version-file` in CI so it reads the same version I use locally. Each CI workflow sets `NODE_ENV` to `test` once for its jobs. Only the frontend build step changes it to `production`. The backend deploy workflow builds the `IMAGE` name once from `DOCKERHUB_USERNAME` and `DOCKERHUB_REPO`. The build job then passes the exact image tag to the deploy job through `outputs`, so the deploy job doesn’t have to work it out again.
 
@@ -377,6 +381,10 @@ I chose Netlify because the deploy workflow can publish the `frontend-dist` arti
 | Fit with Render         | Render can pull the public image by tag without a registry login.                                                             | Render also supports public GHCR images, so this wasn’t a Docker Hub-only advantage (Render, n.d.-a).    |
 
 I chose Docker Hub because I’d used it in earlier work and already knew how to check which tags had been pushed. That gave me a straightforward way to follow a release: the `sha-` tag in the GitHub Actions summary is the same one I can look up on Docker Hub and pass to Render for a rollback. GHCR would have worked too, and it would have meant one less secret to manage. With Docker Hub, I used a separate read/write token with an expiry date instead of putting my account password in CI.
+
+### Database
+
+I kept MongoDB because the app already uses it through Mongoose. Switching to a relational database would mean rewriting the parts of the backend that read and write data. I ruled out running MongoDB in a second container on Render’s free plan because I’d lose the data stored there whenever the database service restarted, redeployed or spun down (Render, n.d.-b). With Atlas, the data lives separately from the app, so I can deploy a new backend image or roll back to an older tag without resetting the database.
 
 ## 11. Problems Solved Along the Way
 
@@ -476,6 +484,7 @@ The next change I’d make is to add a `/version` endpoint that returns the comm
 - GitHub (n.d.-c) _How use of GitHub Packages is measured_. Available at: https://docs.github.com/en/billing/concepts/product-billing/github-packages (Accessed: 5 December 2026).
 - GitHub (n.d.-d) _Secure use reference_. Available at: https://docs.github.com/en/actions/reference/security/secure-use (Accessed: 6 December 2026).
 - GitHub (n.d.-e) _Working with the Container registry_. Available at: https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry (Accessed: 5 December 2026).
+- GitHub (n.d.-f) _Configuring the retention period for checks, workflow runs, commit statuses, artifacts, and logs in your organization_. Available at: https://docs.github.com/en/organizations/managing-organization-settings/configuring-the-retention-period-for-github-actions-artifacts-and-logs-in-your-organization (Accessed: 6 December 2026).
 - GitLab (n.d.-a) _Compute minutes_. Available at: https://docs.gitlab.com/ci/pipelines/compute_minutes/ (Accessed: 5 December 2026).
 - GitLab (n.d.-b) _GitLab CI/CD for external repositories_. Available at: https://docs.gitlab.com/ci/ci_cd_for_external_repos/ (Accessed: 5 December 2026).
 - Google Cloud (n.d.-a) _Billing settings for services_. Available at: https://docs.cloud.google.com/run/docs/configuring/billing-settings (Accessed: 5 December 2026).
