@@ -14,11 +14,11 @@
 
 ## Project Overview
 
-I started this project with fresh clones of the two repos for the Guild Availability Management System (GAMS), a MERN app my team and I built for earlier assessments. The backend already had a Dockerfile. I removed its hard-coded LABEL and added src/tests to .dockerignore, but most of my work was setting up how changes to each service get tested and deployed.
+I started this project with fresh clones of the two repos for the Guild Availability Management System (GAMS), a MERN app my team and I built for earlier assessments. The backend already had a Dockerfile. I removed its hard-coded `LABEL` and added `src/tests` to `.dockerignore`, but most of my work was setting up how changes to each service get tested and deployed.
 
 GitHub Actions runs lint and tests in both repos without waiting for approval. The backend runs as a container on Render, while the frontend is served as static files on Netlify. For the backend, the pipeline builds the Docker image, tags it with the commit SHA and version, and pushes it to Docker Hub. For the frontend, CI saves the Vite build so the deploy workflow can publish those same files without rebuilding them.
 
-Both deploy workflows pause for my approval. Render deploys the image with the chosen SHA tag, so I can roll back to an earlier version without building another image. After each backend deployment, a smoke test sends a request to /items without a login token. A 401 with "Access denied" counts as a pass: it shows the server is running and the protected route is rejecting unauthenticated requests as it should, without needing a real login.
+Both deploy workflows pause for my approval. Render deploys the image with the chosen SHA tag, so I can roll back to an earlier version without building another image. After each backend deployment, a smoke test sends a request to `/items` without a login token. A `401` with "Access denied" counts as a pass: it shows the server is running and the protected route is rejecting unauthenticated requests as it should, without needing a real login.
 
 The application code and workflow files live in the two repos linked above. This repo holds the diagrams, screenshots, and documentation that show how the pipeline fits together.
 
@@ -43,20 +43,20 @@ The application code and workflow files live in the two repos linked above. This
 
 ## 1. Technologies
 
-| Technology                         | Purpose in this project                                                                                      |
-| :--------------------------------- | :----------------------------------------------------------------------------------------------------------- |
-| **GitHub Actions**                 | Runs lint and tests automatically on push, PR, schedule and manual triggers                                  |
-| **MongoDB (service container)**    | Temporary, password-protected test database created for each test job, then deleted                          |
-| **Docker**                         | Packages the backend into an image so it runs the same in CI and on Render                                   |
-| **Docker Hub**                     | Stores the backend images built by GitHub Actions (`courtney90/gams-cicd-backend`)                           |
-| **Render**                         | Hosts the backend container (free web service, Singapore region)                                             |
-| **Netlify**                        | Hosts the frontend's static production build                                                                 |
-| **MongoDB Atlas**                  | Cloud-hosted production database (free M0 cluster, its own project `GAMS-CICD`)                              |
-| **GitHub Secrets & Environments**  | Store credentials securely; the `production` environment requires my approval before deploying               |
-| **Jest / Supertest**               | Backend test suite (37 tests: auth, items, contracts, watchlist) that sends real requests to the Express app |
-| **Vitest / React Testing Library** | Frontend test suite (37 tests across 11 files) that renders components in a simulated browser                |
-| **jest-junit**                     | Saves backend test results as an XML file that other tools can read                                          |
-| **dorny/test-reporter**            | Turns the XML results into a readable test report on the run page                                            |
+| Technology                         | Purpose in this project                                                                                                                                                                          |
+| :--------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **GitHub Actions**                 | Runs lint and tests, and builds the frontend, on pushes, PRs, a schedule or a manual run. After I approve, it deploys to Render or Netlify and smoke-tests the backend after each Render deploy. |
+| **MongoDB (service container)**    | Temporary, password-protected test database created for each test job, then deleted                                                                                                              |
+| **Docker**                         | Packages the backend into an image so it runs the same in CI and on Render                                                                                                                       |
+| **Docker Hub**                     | Stores the backend images built by GitHub Actions (`courtney90/gams-cicd-backend`)                                                                                                               |
+| **Render**                         | Hosts the backend container (free web service, Singapore region)                                                                                                                                 |
+| **Netlify**                        | Hosts the frontend's static production build                                                                                                                                                     |
+| **MongoDB Atlas**                  | Cloud-hosted production database (free M0 cluster, its own project `GAMS-CICD`)                                                                                                                  |
+| **GitHub Secrets & Environments**  | Store credentials securely; the `production` environment requires my approval before deploying                                                                                                   |
+| **Jest / Supertest**               | Backend test suite (37 tests: auth, items, contracts, watchlist) that sends real requests to the Express app                                                                                     |
+| **Vitest / React Testing Library** | Frontend test suite (37 tests across 11 files) that renders components in a simulated browser                                                                                                    |
+| **jest-junit**                     | Saves backend test results as an XML file that other tools can read                                                                                                                              |
+| **dorny/test-reporter**            | Turns the XML results into a readable test report on the run page                                                                                                                                |
 
 ## 2. Pipeline Architecture
 
@@ -85,6 +85,7 @@ The backend tests never touch production data: they use their own secrets and a 
 ```
 DEV1004_cicd_GAMS/
 ├── README.md
+├── .gitignore
 ├── diagrams/
 ├── screenshots/
 ├── DEV1004_cicd_backend_GAMS/
@@ -94,6 +95,7 @@ DEV1004_cicd_GAMS/
 │   │       ├── deploy.yml
 │   │       ├── reusable-node-check.yml
 │   │       └── smoke-test.yml
+│   ├── .env.example
 │   ├── .nvmrc
 │   ├── Dockerfile
 │   ├── .dockerignore
@@ -105,9 +107,12 @@ DEV1004_cicd_GAMS/
     │       └── deploy.yml
     ├── public/
     │   └── _redirects
+    ├── .env.example
     ├── .nvmrc
     └── src/
 ```
+
+The two app repos are cloned into this folder for the submission zip only. On GitHub they're separate repos (linked at the top of this README), and this repo's `.gitignore` excludes them.
 
 ## 4. Workflow Triggers
 
