@@ -142,11 +142,28 @@ Backend CI runs ESLint first and only starts the tests if lint passes. Each test
 Each run writes a test log with the commit, branch, trigger, run link and date in the header, so I can tell which run it came from. `jest-junit` saves the results as XML. CI uploads the log and XML file together as `backend-test-logs` and keeps them for 90 days. I can also see the pass counts and timings for each test suite on the run page without downloading the files.
 
 ![Lint passing](screenshots/backend-ci-lint-passing.png)
+
+_Backend lint job passing._
+
 ![Tests passing against the MongoDB service container](screenshots/backend-ci-tests-passing.png)
+
+_All 37 backend tests pass against the temporary MongoDB database._
+
 ![Test database credentials masked in the logs](screenshots/backend-ci-test-db-credentials-masked.png)
+
+_The test database username and password show up as `***` in the CI log._
+
 ![Test logs saved as an artifact](screenshots/backend-ci-artifacts.png)
+
+_CI saves the test log and XML results together as `backend-test-logs`._
+
 ![Custom test log file](screenshots/backend-ci-test-log-file.png)
+
+_The log header shows the commit and trigger. This run was before the branch fix in Section 11, so it still shows `2/merge`._
+
 ![Test report](screenshots/backend-ci-test-report.png)
+
+_I can see how many tests passed in each suite and how long each suite took._
 
 ### Frontend
 
@@ -155,8 +172,20 @@ Frontend CI also runs lint before tests, but there’s no database to set up bec
 The build only runs after the tests pass. I set `NODE_ENV=production` on the build step only so `npm ci` still installs Vite, which is a dev dependency. CI keeps the finished build as `frontend-dist` for seven days so the deploy workflow can publish those same files without rebuilding them.
 
 ![Frontend lint passing](screenshots/frontend-ci-lint-passing.png)
+
+_Frontend lint passing._
+
 ![Frontend test report](screenshots/frontend-ci-test-report.png)
+
+_All 37 frontend tests pass across 11 test files._
+
 ![Frontend test logs saved as an artifact](screenshots/frontend-ci-artifacts.png)
+
+_The test log and Vitest XML results are saved as `frontend-test-logs`._
+
+![Frontend CI with the build job](screenshots/frontend-ci-build-pipeline.png)
+
+_Lint, test and build run in order, and CI saves the build as `frontend-dist`._
 
 ## 6. Continuous Deployment
 
@@ -169,14 +198,40 @@ When Backend CI finishes on `main`, `workflow_run` starts `deploy.yml`. If CI pa
 After a successful deploy, the smoke test calls `/items` without a login token. A `401` with “Access denied” counts as a pass: the API is responding and the protected route is rejecting the request, without me needing to store a real user’s password in CI. The test makes up to 10 attempts, 30 seconds apart, to give Render time to switch images or wake up. The previous version can return the same `401`, so a pass doesn’t tell me which version is live.
 
 ![Deploy workflow triggered by CI](screenshots/backend-deploy-workflow-run.png)
+
+_Backend Deploy starts after Backend CI passes on `main`. This first build had nothing cached and took 51 seconds._
+
 ![First image on Docker Hub](screenshots/dockerhub-first-image-tags.png)
+
+_My first backend image on Docker Hub, tagged with the short commit SHA, `1.0.0-prod` and `latest`._
+
 ![Deploy waiting for approval](screenshots/backend-deploy-waiting-approval.png)
+
+_The image is on Docker Hub, but the deploy job is waiting for my approval._
+
 ![Deploy succeeded](screenshots/backend-deploy-success.png)
+
+_The deploy job finished after I approved it. The run summary records the tag sent to Render, and this build was 47% cached and took 8 seconds._
+
 ![Render deployed the sha tag](screenshots/render-deploy-sha-tag.png)
+
+_Render’s deploy event shows the `sha-` tag it used, rather than `latest`._
+
 ![Render logs: MongoDB connected, service live](screenshots/render-logs-live.png)
+
+_Render’s logs show the backend connected to MongoDB and the service went live. The earlier errors are the two Render problems in Section 11._
+
 ![Live API response](screenshots/render-api-response.png)
+
+_The response I got when I opened `/contracts` on the live API without a token._
+
 ![Workflow chain: CI, Deploy, Smoke Test](screenshots/backend-workflow-chain.png)
+
+_The three backend runs in order: CI, deploy, then smoke test (newest at the top)._
+
 ![Smoke test passed](screenshots/backend-smoke-test-passed.png)
+
+_The smoke test passed: `/items` returned `401` with “Access denied” when called without a token._
 
 ### Frontend (Netlify)
 
@@ -185,10 +240,24 @@ When Frontend CI passes on `main`, the deploy workflow uses the `frontend-dist` 
 The `public/_redirects` rule serves `index.html` when I refresh a React Router page, and `VITE_API_URL` is set at build time so the live frontend calls the API on Render. I checked this on the live site by registering, logging in and refreshing `/contracts`: the page still loaded, and the browser’s Network panel showed that the requests went to Render and were allowed by CORS.
 
 ![Netlify site created](screenshots/netlify-site-overview.png)
+
+_The Netlify site I set up for the GAMS frontend. I created it with a manual upload, then GitHub Actions took over the deploys._
+
 ![Frontend deploy succeeded](screenshots/frontend-deploy-success.png)
+
+_The deploy job published to Netlify after I approved it._
+
 ![Netlify deploys list](screenshots/netlify-deploys-list.png)
+
+_Each deploy from my workflow is labelled with its commit and GitHub run ID._
+
 ![Live app on Netlify](screenshots/live-app-working.png)
+
+_The GAMS frontend running at its Netlify URL._
+
 ![Requests from Netlify to Render](screenshots/live-app-network-requests.png)
+
+_The browser’s Network panel shows the live frontend calling the API on Render, with CORS allowed._
 
 ## 7. Environment Variables & Secrets
 
@@ -212,6 +281,12 @@ The `public/_redirects` rule serves `index.html` when I refresh a React Router p
 
 ![Render environment variables (values hidden)](screenshots/render-env-vars.png)
 
+_The backend’s production variables in Render, with their values hidden._
+
+![Atlas database user](screenshots/atlas-database-user.png)
+
+_`gams_prod_user` has the `readWriteAnyDatabase` role, not admin access._
+
 I gave each workflow only the permissions it needs: `contents: read` to check out the code, `checks: write` to publish test reports, and `actions: read` only on the frontend deploy so it can download the build from CI. I used variables for public values like site URLs and secrets for anything that grants access. For Docker Hub, I used a token I can revoke instead of my password. In both repos, only `main` can deploy to `production`. The Render hook and Netlify token are environment secrets, so each deploy job can only read its secret after I approve it. I also turned off admin bypass so I can’t skip that approval as repo admin.
 
 I put the production database in its own Atlas project and gave `gams_prod_user` the `readWriteAnyDatabase` role. That gives it read/write access beyond the GAMS database, but not admin access. I could narrow that to the GAMS database alone. Render’s free service uses shared regional IP ranges, and dedicated outbound IPs need a paid Pro workspace or higher. I allowed `0.0.0.0/0` in Atlas, so any IPv4 address can try to connect, but the database still requires a valid username and password. I could restrict that rule to Render’s regional ranges, though those addresses would still be shared with other Render users.
@@ -225,8 +300,16 @@ I pinned Node 22 in `.nvmrc` and used `node-version-file` in CI so it reads the 
 Both lint jobs call `reusable-node-check.yml`, so I only maintain the steps that check out the code, set up Node, install dependencies and run the check in one place. The backend calls the file locally; the frontend calls the same file from the backend repo at `@main`. Workflow-level `env` values don’t carry over to a called workflow, so I pass the command in as an input. Inside the reusable workflow, I use one of GitHub’s recommended practices for reducing the risk of script injection: I read the input through `env` instead of inserting `${{ inputs.command }}` directly into `run` (GitHub, n.d.-d). Using `@main` means a change to the shared file affects both repos straight away.
 
 ![Backend lint via reusable workflow](screenshots/backend-reusable-workflow-lint.png)
+
+_The backend lint job running through its local `reusable-node-check.yml`._
+
 ![Frontend lint via reusable workflow](screenshots/frontend-reusable-workflow-lint.png)
+
+_The frontend lint job using the same Node setup and lint steps._
+
 ![Frontend using the backend's workflow file](screenshots/frontend-reusable-workflow-source.png)
+
+_The frontend calls the workflow from the backend repo at `@main`._
 
 ## 9. Deployment Revisions & Rollback
 
@@ -235,9 +318,20 @@ I keep every backend image on Docker Hub with its own `sha-` tag, and Render’s
 To roll back the backend, I run **Backend Deploy** with an older `sha-` tag. The workflow skips the build, but the deploy still needs my approval. The **Check image exists** step runs `docker manifest inspect` before calling Render, so a typo stops the workflow without changing the live service. If the tag exists, the workflow tells Render to deploy that exact image. The run summary says **Rollback** when I supply a tag and **Release** for a normal release. I tested both directions: first back to `sha-d6b7d64`, then forward to `sha-d9c6f5d`. I used the same action both times. It took seconds to request each deploy because neither image needed rebuilding.
 
 ![Rollback: entering an old image tag](screenshots/backend-rollback-run-input.png)
+
+_I entered `sha-d6b7d64` in Backend Deploy to roll back to that image._
+
 ![Rollback run: build skipped, waiting for approval](screenshots/backend-rollback-waiting.png)
+
+_The rollback skipped the image build but still waited for my approval._
+
 ![Rollback succeeded](screenshots/backend-rollback-success.png)
+
+_The run finished with `Rollback` in the summary instead of `Release`._
+
 ![Render showing the rollback](screenshots/render-rollback-event.png)
+
+_Render’s events list shows the deploy back to `sha-d6b7d64`, then forward again to `sha-d9c6f5d`._
 
 ## 10. Tool Choices & Alternatives
 
