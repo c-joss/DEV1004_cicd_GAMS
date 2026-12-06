@@ -111,39 +111,30 @@ DEV1004_cicd_GAMS/
 
 ## 4. Workflow Triggers
 
-| Trigger                        | Workflow                | Condition / filter                                                    | Why it's there                                                                                                |
-| :----------------------------- | :---------------------- | :-------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
-| `push`                         | ci.yml                  | main only; `paths-ignore` skips `.md` files and `img/`                | Checks every change that lands on main; no wasted runs for doc-only edits                                     |
-| `pull_request`                 | ci.yml                  | PRs into main                                                         | Catches problems before code is merged                                                                        |
-| `schedule`                     | ci.yml                  | `0 18 * * 0` (18:00 UTC Sun = 4am Mon Brisbane)                       | Weekly run catches breakage from environment changes (runner, Mongo image) even with no pushes; cron uses UTC |
-| `workflow_dispatch`            | ci.yml                  | Manual "Run workflow" button                                          | Rerun on demand, e.g. after changing secrets                                                                  |
-| `needs`                        | ci.yml                  | `test` needs `lint`                                                   | No point running slower tests if code fails lint                                                              |
-| `workflow_call`                | reusable-node-check.yml | Called by the lint job in both repos (frontend calls it across repos) | One definition of "set up Node, install, run a check" shared by the whole project                             |
-| `workflow_run`                 | backend deploy.yml      | After "Backend CI" completes on `main`, and only if it succeeded      | Deploy only ever runs on code that has passed lint and tests                                                  |
-| `if:` conditions               | ci.yml                  | `if: always()` on upload and report steps                             | Logs and report are still saved when tests fail, which is when they're most needed                            |
-| `workflow_run`                 | frontend deploy.yml     | After "Frontend CI" completes on `main`, and only if it succeeded     | Frontend only deploys builds that passed lint, tests and build                                                |
-| `workflow_dispatch` + `inputs` | backend deploy.yml      | Optional `image_tag` input                                            | Leave blank to deploy the latest main; enter an old `sha-` tag to roll back                                   |
-| `workflow_run`                 | smoke-test.yml          | After "Backend Deploy" completes on `main`, and only if it succeeded  | Checks the live API after every deploy, including rollbacks                                                   |
-| `workflow_dispatch`            | smoke-test.yml          | Manual "Run workflow" button                                          | Check the live API on demand                                                                                  |
+| Trigger or rule                   | Workflow                                 | Condition / filter                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Why it's there                                                                                                                                                            |
+| :-------------------------------- | :--------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `push`                            | `ci.yml`                                 | Pushes to `main` only. Both repos use `paths-ignore` for `.md` files; only the backend also ignores `img/`.                                                                                                                                                                                                                                                                                                                                                                                                           | Runs CI when code lands on `main`, but skips a push if all its changes are in ignored paths.                                                                              |
+| `pull_request`                    | `ci.yml`                                 | Pull requests into `main`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Checks the proposed change before I merge it.                                                                                                                             |
+| `schedule`                        | `ci.yml`                                 | `0 18 * * 0`: Sunday at 18:00 UTC, which is Monday at 4 am in Brisbane.                                                                                                                                                                                                                                                                                                                                                                                                                                               | Runs CI once a week so I can catch problems even when I haven’t pushed any code.                                                                                          |
+| `workflow_dispatch`               | `ci.yml`                                 | I select **Run workflow** in GitHub Actions.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Lets me rerun the checks without making a commit, for example after updating a test secret.                                                                               |
+| `workflow_call`                   | `reusable-node-check.yml`                | The lint job in each repo calls the same workflow. The frontend calls it from the backend repo.                                                                                                                                                                                                                                                                                                                                                                                                                       | I only maintain one set of steps to set up Node, install dependencies and run lint.                                                                                       |
+| `needs`                           | `ci.yml`, `deploy.yml`                   | In both repos, `test` needs `lint`. The frontend `build` also needs `test`. In the backend deploy workflow, `deploy` needs `build-push`, which passes the new image tag through a job output.                                                                                                                                                                                                                                                                                                                         | Tests only run if lint passes, and the frontend only builds if its tests pass. On a normal backend release, the deploy job gets the tag of the image that was just built. |
+| `workflow_run`                    | Backend `deploy.yml`                     | Starts when **Backend CI** finishes on `main`. The `build-push` job checks that CI succeeded.                                                                                                                                                                                                                                                                                                                                                                                                                         | Builds the backend image from the commit that passed CI.                                                                                                                  |
+| `workflow_run`                    | Frontend `deploy.yml`                    | Starts when **Frontend CI** finishes on `main`. The deploy job checks that CI succeeded.                                                                                                                                                                                                                                                                                                                                                                                                                              | Publishes the `frontend-dist` artifact from that CI run instead of rebuilding the frontend.                                                                               |
+| `workflow_dispatch` with `inputs` | Backend `deploy.yml`                     | `image_tag` is optional. I leave it blank on `main` to build a new image, or enter an existing `sha-` tag to skip the build.                                                                                                                                                                                                                                                                                                                                                                                          | Lets me roll back to a known image without rebuilding it. The deployment still needs my approval.                                                                         |
+| `workflow_run`                    | `smoke-test.yml`                         | Starts when **Backend Deploy** finishes on `main`. The smoke test runs only if the deploy succeeded.                                                                                                                                                                                                                                                                                                                                                                                                                  | Checks the live API after a backend release or rollback.                                                                                                                  |
+| `workflow_dispatch`               | `smoke-test.yml`                         | I select **Run workflow** to start the smoke test directly.                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Lets me check the live API without deploying anything.                                                                                                                    |
+| `if:` conditions                  | `ci.yml`, `deploy.yml`, `smoke-test.yml` | In CI, `always()` lets the log upload and report steps run even if tests fail. In the backend deploy workflow, `build-push` runs if `github.event.workflow_run.conclusion == 'success'` or if I start a manual run without an `image_tag`. The deploy job uses `!cancelled()` with a check that `build-push` succeeded or an `image_tag` was entered, so a rollback can go ahead when the build was skipped, but a failed CI run never deploys. The smoke test runs on a manual request or after a successful deploy. | I can still read the report when tests fail, and skipping the build for a rollback doesn’t stop me from deploying the image I chose.                                      |
 
-**Notes**
+When CI finishes on `main`, `workflow_run` starts the deploy workflow, but a normal release only goes ahead if CI passed and I approve it. After a successful backend deploy, another `workflow_run` starts the smoke test against the live API.
 
 ## 5. Continuous Integration: Lint & Test
 
 ### Backend
 
-**Notes**
+Backend CI runs ESLint first and only starts the tests if lint passes. Each test job gets its own password-protected MongoDB database. The username and password come from GitHub secrets and show up as `***` in the logs. The database is deleted when the job finishes, and the tests never touch production data.
 
-- Lint runs ESLint on every push and PR
-- Tests only run if lint passes
-- A temporary MongoDB is created for each test run, then deleted
-- The test database has a username and password stored in GitHub secrets
-- Secrets are hidden as `***` in the logs
-- Tests never touch the real database
-- Each test run writes a custom log with a header: commit, branch, trigger, run link and date
-- Results are also saved as XML (`jest-junit`)
-- Logs are uploaded as an artifact called `backend-test-logs`, kept for 90 days
-- A test report on the run page lists every test suite with pass counts and times
+Each run writes a test log with the commit, branch, trigger, run link and date in the header, so I can tell which run it came from. `jest-junit` saves the results as XML. CI uploads the log and XML file together as `backend-test-logs` and keeps them for 90 days. I can also see the pass counts and timings for each test suite on the run page without downloading the files.
 
 ![Lint passing](screenshots/backend-ci-lint-passing.png)
 ![Tests passing against the MongoDB service container](screenshots/backend-ci-tests-passing.png)
@@ -154,16 +145,9 @@ DEV1004_cicd_GAMS/
 
 ### Frontend
 
-**Notes**
+Frontend CI also runs lint before tests, but there’s no database to set up because the component tests run in a simulated browser (`jsdom`). Vitest has a built-in JUnit reporter, so I didn’t need an extra package to get the XML results. CI saves those results and the custom log as `frontend-test-logs`, and the run page shows the results for all 11 test files.
 
-- Same lint → test pattern as the backend
-- No database needed, since components are tested in a simulated browser (jsdom)
-- Vitest has a built-in JUnit reporter, so no extra package was needed
-- Custom log and XML results uploaded as `frontend-test-logs`, kept for 90 days
-- Test report shows all 11 test files with pass counts and times
-- Build job runs only after lint and tests pass (Lint → Test → Build)
-- `NODE_ENV=production` is set on the build step only, so `npm ci` still installs Vite (a devDependency)
-- Production build saved as `frontend-dist` artifact (7 days) for the deploy workflow to reuse
+The build only runs after the tests pass. I set `NODE_ENV=production` on the build step only so `npm ci` still installs Vite, which is a dev dependency. CI keeps the finished build as `frontend-dist` for seven days so the deploy workflow can publish those same files without rebuilding them.
 
 ![Frontend lint passing](screenshots/frontend-ci-lint-passing.png)
 ![Frontend test report](screenshots/frontend-ci-test-report.png)
@@ -171,24 +155,13 @@ DEV1004_cicd_GAMS/
 
 ## 6. Continuous Deployment
 
-**Notes**
-
-- Continuous delivery, not fully automatic deployment: the `production` environment pauses deploys until I approve them
+This is continuous delivery rather than continuous deployment. GitHub Actions automates the checks, build and release steps, but the `production` environment pauses each deploy until I approve it.
 
 ### Backend (Docker Hub → Render)
 
-**Notes**
+When Backend CI finishes on `main`, `workflow_run` starts `deploy.yml`. If CI passed, the workflow checks out the exact commit CI tested, builds the Docker image and pushes it to Docker Hub with three tags: `sha-xxxxxxx` (the short commit SHA), `1.0.0-prod` and `latest`. After I approve the deploy, the workflow calls Render’s deploy hook with the `sha-` tag, not `latest`. It writes the image tag and live URL to the run summary so I can see exactly what I asked Render to deploy.
 
-- Separate `deploy.yml` workflow starts automatically when CI passes on `main`
-- Checks out the exact commit CI tested, not just the newest one
-- Builds the Docker image and pushes it to Docker Hub with three tags: `sha-xxxxxxx`, `1.0.0-prod`, `latest`
-- Deploy job waits for my approval (production environment), then calls Render's deploy hook with the exact `sha-` tag
-- Each deploy writes a summary on the run page: image tag and live URL
-- Live API responds with "Access denied. No token provided.", which shows the app is running and auth is working
-- Smoke test workflow runs after every deploy: retries up to 10 times, 30 seconds apart (Render can take time to switch images or wake up), and passes when the live API returns 401 "Access denied"
-- 401 proves the app is running and auth is working, without storing a real user's password in CI
-- Limitation: the previous version also returns 401, so the smoke test confirms the API is up, not which version is live
-- Full chain: CI → Deploy (approval) → Smoke Test, all linked by `workflow_run`
+After a successful deploy, the smoke test calls `/items` without a login token. A `401` with “Access denied” counts as a pass: the API is responding and the protected route is rejecting the request, without me needing to store a real user’s password in CI. The test makes up to 10 attempts, 30 seconds apart, to give Render time to switch images or wake up. The previous version can return the same `401`, so a pass doesn’t tell me which version is live.
 
 ![Deploy workflow triggered by CI](screenshots/backend-deploy-workflow-run.png)
 ![First image on Docker Hub](screenshots/dockerhub-first-image-tags.png)
@@ -202,16 +175,9 @@ DEV1004_cicd_GAMS/
 
 ### Frontend (Netlify)
 
-**Notes**
+When Frontend CI passes on `main`, the deploy workflow uses the `frontend-dist` artifact from that run, so what I approve is exactly what CI built. A sparse checkout fetches only `.nvmrc` to select the Node version. After I approve the deploy, the Netlify CLI publishes the downloaded files with `--prod --no-build` and labels the deploy with its commit and GitHub run ID.
 
-- Frontend `deploy.yml` starts automatically when Frontend CI passes on `main`
-- Doesn't rebuild: downloads the `frontend-dist` artifact CI already built and tested, so the approved build is exactly what CI produced
-- Only checks out `.nvmrc` (sparse checkout), so Node still comes from one file
-- Waits for my approval (production environment), then deploys with the Netlify CLI (`--prod --no-build`)
-- Each Netlify deploy is labelled with the commit and GitHub run ID
-- `public/_redirects` sends every path to `index.html`, so refreshing a React Router page doesn't 404
-- `VITE_API_URL` is set at build time, so the live frontend calls the Render backend
-- Live test: registered, logged in, and refreshed `/contracts`; network requests go to `onrender.com` with CORS allowed
+The `public/_redirects` rule serves `index.html` when I refresh a React Router page, and `VITE_API_URL` is set at build time so the live frontend calls the API on Render. I checked this on the live site by registering, logging in and refreshing `/contracts`: the page still loaded, and the browser’s Network panel showed that the requests went to Render and were allowed by CORS.
 
 ![Netlify site created](screenshots/netlify-site-overview.png)
 ![Frontend deploy succeeded](screenshots/frontend-deploy-success.png)
@@ -221,55 +187,37 @@ DEV1004_cicd_GAMS/
 
 ## 7. Environment Variables & Secrets
 
-| Variable / Secret        | Stored in                              | Used by                  | Purpose                                                               |
-| :----------------------- | :------------------------------------- | :----------------------- | :-------------------------------------------------------------------- |
-| `NODE_ENV`               | ci.yml (workflow `env`)                | All jobs                 | Tells the app it's running in test mode                               |
-| `TEST_DB_USER`           | GitHub repo secret                     | Mongo service + test job | Username for the test database                                        |
-| `TEST_DB_PASSWORD`       | GitHub repo secret                     | Mongo service + test job | Password for the test database (random hex)                           |
-| `TEST_JWT_SECRET`        | GitHub repo secret                     | Test job                 | Signs login tokens during tests; separate from production secret      |
-| `MONGODB_URI`            | Render environment                     | Live backend             | Atlas connection string for the production database                   |
-| `JWT_SECRET`             | Render environment                     | Live backend             | Signs login tokens in production, different from the test secret      |
-| `VITE_API_URL`           | GitHub repo variable (frontend)        | Build job                | Backend URL baked into the frontend at build time                     |
-| `DOCKERHUB_USERNAME`     | GitHub repo variable                   | Deploy workflow          | Docker Hub account to push to (public info, so a variable)            |
-| `DOCKERHUB_REPO`         | GitHub repo variable                   | Deploy workflow          | Docker Hub repository name (public info, so a variable)               |
-| `DOCKERHUB_TOKEN`        | GitHub repo secret                     | Deploy workflow          | Logs in to Docker Hub; Read & Write only, expires after 90 days       |
-| `RENDER_DEPLOY_HOOK_URL` | GitHub `production` environment secret | Deploy job               | Tells Render to deploy a specific image; only readable after approval |
-| `BACKEND_URL`            | GitHub repo variable                   | Deploy job               | Live backend URL, written once and reused                             |
-| `NETLIFY_AUTH_TOKEN`     | GitHub `production` environment secret | Deploy job               | Lets the workflow deploy to Netlify; only readable after approval     |
-| `NETLIFY_SITE_ID`        | GitHub repo variable (frontend)        | Deploy job               | Which Netlify site to deploy to (not sensitive on its own)            |
-| `FRONTEND_URL`           | GitHub repo variable (frontend)        | Deploy job               | Live frontend URL, written once and reused                            |
+| Variable / Secret        | Stored in                                                          | Used by                                  | Purpose                                                                                                   |
+| :----------------------- | :----------------------------------------------------------------- | :--------------------------------------- | :-------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`               | `ci.yml` (workflow `env`); frontend build step; Render environment | CI jobs, frontend build and live backend | `test` in CI so the app runs in test mode; `production` for the frontend build and the live backend.      |
+| `TEST_DB_USER`           | GitHub repo secret                                                 | MongoDB service and backend test job     | Username for the temporary test database.                                                                 |
+| `TEST_DB_PASSWORD`       | GitHub repo secret                                                 | MongoDB service and backend test job     | Password for the temporary test database.                                                                 |
+| `TEST_JWT_SECRET`        | GitHub repo secret                                                 | Backend test job                         | Signs login tokens during tests without using the production secret.                                      |
+| `MONGODB_URI`            | Render environment                                                 | Live backend                             | Connects the backend to the production Atlas database.                                                    |
+| `JWT_SECRET`             | Render environment                                                 | Live backend                             | Signs login tokens in production.                                                                         |
+| `VITE_API_URL`           | GitHub repo variable (frontend)                                    | Frontend build                           | Sets the API URL at build time so the live frontend calls Render.                                         |
+| `DOCKERHUB_USERNAME`     | GitHub repo variable                                               | Backend deploy workflow                  | Identifies the Docker Hub account for login and forms part of the image name used to push and check tags. |
+| `DOCKERHUB_REPO`         | GitHub repo variable                                               | Backend deploy workflow                  | Names the Docker Hub repository that holds the backend images.                                            |
+| `DOCKERHUB_TOKEN`        | GitHub repo secret                                                 | Backend `build-push` job                 | Logs in to Docker Hub with a read/write token that expires after 90 days.                                 |
+| `RENDER_DEPLOY_HOOK_URL` | GitHub `production` environment secret                             | Backend deploy job                       | Tells Render to deploy the image with the chosen `sha-` tag.                                              |
+| `BACKEND_URL`            | GitHub repo variable (backend)                                     | Deploy job and smoke test                | Records the live API URL in the deploy summary and tells the smoke test which API to check.               |
+| `NETLIFY_AUTH_TOKEN`     | GitHub `production` environment secret                             | Frontend deploy job                      | Authorises the Netlify CLI to publish the frontend.                                                       |
+| `NETLIFY_SITE_ID`        | GitHub repo variable (frontend)                                    | Frontend deploy job                      | Identifies which Netlify site to publish to.                                                              |
+| `FRONTEND_URL`           | GitHub repo variable (frontend)                                    | Frontend deploy job                      | Records the live site URL in the deploy summary.                                                          |
 
 ![Render environment variables (values hidden)](screenshots/render-env-vars.png)
 
-**Notes**
+I gave each workflow only the permissions it needs: `contents: read` to check out the code, `checks: write` to publish test reports, and `actions: read` only on the frontend deploy so it can download the build from CI. I used variables for public values like site URLs and secrets for anything that grants access. For Docker Hub, I used a token I can revoke instead of my password. In both repos, only `main` can deploy to `production`. The Render hook and Netlify token are environment secrets, so each deploy job can only read its secret after I approve it. I also turned off admin bypass so I can’t skip that approval as repo admin.
 
-- Workflow `permissions` limited to `contents: read` and `checks: write`, only what it needs
-- Public values (username, repo name) are variables; anything that grants access is a secret
-- Docker Hub login uses an access token, not my password, so it can be limited and revoked
-- Production database is in its own Atlas project, separate from earlier assessments
-- App database user `gams_prod_user` only has read/write access, not admin
-- Atlas allows `0.0.0.0/0` because Render's free tier has no fixed IP; the database is still protected by username and password
-- `production` environment on both repos: deploys wait for my approval, and only `main` can deploy
-- Admin bypass turned off, so the approval step can't be skipped
-- Frontend deploy also has `actions: read`, only so it can download the build artifact from the CI run
+I put the production database in its own Atlas project and gave `gams_prod_user` the `readWriteAnyDatabase` role. That gives it read/write access beyond the GAMS database, but not admin access. I could narrow that to the GAMS database alone. Render’s free service uses shared regional IP ranges, and dedicated outbound IPs need a paid Pro workspace or higher. I allowed `0.0.0.0/0` in Atlas, so any IPv4 address can try to connect, but the database still requires a valid username and password. I could restrict that rule to Render’s regional ranges, though those addresses would still be shared with other Render users.
 
 ## 8. Optimisation & DRY
 
-**Notes**
+I used `cache: npm` so later CI runs can reuse package downloads. In CI, `cancel-in-progress: true` cancels an older run when I push again. Deploys use `cancel-in-progress: false` instead, so a second deploy waits rather than cutting the first one off halfway. With Docker’s layer cache (`type=gha`), a later backend build took 8 seconds instead of 51, with 47% cached. The frontend skips a second build altogether: the deploy workflow publishes the `frontend-dist` artifact from CI.
 
-- `.nvmrc` pins Node 22; CI reads it with `node-version-file`, so local and CI use the same version
-- `concurrency` stops old runs when I push again
-- `cache: npm` makes installs faster
-- `NODE_ENV` is set once and shared by all jobs
-- `IMAGE` name built once at workflow level from two variables
-- Build job passes the image tag to the deploy job with `outputs`
-- Docker layer cache (`type=gha`): first build 51s, later build 8s with 47% cached
-- Frontend deploy reuses CI's `frontend-dist` artifact instead of building twice
-- Reusable workflow `reusable-node-check.yml` (`workflow_call`) holds the checkout → Node → install → command steps once
-- Backend lint calls it with `./.github/workflows/...`; frontend lint calls the same file from the backend repo (`c-joss/DEV1004_cicd_backend_GAMS/...@main`)
-- Command passed in with `inputs`, then through `env`, which is GitHub's safe pattern for using inputs in `run`
-- Workflow-level `env` isn't passed to called workflows; only `with:` inputs are
-- Trade-off: `@main` means changes to the shared file affect both repos straight away; a larger project would pin a tag or commit SHA
+I pinned Node 22 in `.nvmrc` and used `node-version-file` in CI so it reads the same version I use locally. Each CI workflow sets `NODE_ENV` to `test` once for its jobs. Only the frontend build step changes it to `production`. The backend deploy workflow builds the `IMAGE` name once from `DOCKERHUB_USERNAME` and `DOCKERHUB_REPO`. The build job then passes the exact image tag to the deploy job through `outputs`, so the deploy job doesn’t have to work it out again.
+
+Both lint jobs call `reusable-node-check.yml`, so I only maintain the steps that check out the code, set up Node, install dependencies and run the check in one place. The backend calls the file locally; the frontend calls the same file from the backend repo at `@main`. Workflow-level `env` values don’t carry over to a called workflow, so I pass the command in as an input. Inside the reusable workflow, I use one of GitHub’s recommended practices for reducing the risk of script injection: I read the input through `env` instead of inserting `${{ inputs.command }}` directly into `run` (GitHub, n.d.-d). Using `@main` means a change to the shared file affects both repos straight away.
 
 ![Backend lint via reusable workflow](screenshots/backend-reusable-workflow-lint.png)
 ![Frontend lint via reusable workflow](screenshots/frontend-reusable-workflow-lint.png)
@@ -277,17 +225,9 @@ DEV1004_cicd_GAMS/
 
 ## 9. Deployment Revisions & Rollback
 
-**Notes**
+I keep every backend image on Docker Hub with its own `sha-` tag, and Render’s events list shows which tag each deploy used. Netlify keeps each frontend deploy labelled with its commit. If I need an older frontend version, I republish it manually from the Netlify dashboard. The rollback workflow is for the backend only.
 
-- Every image is kept on Docker Hub with a unique `sha-` tag matching its commit
-- Render's events list shows which `sha-` tag each deploy used
-- Netlify keeps every deploy, labelled with its commit; any older one can be republished
-- Rollback: Run workflow with an old tag (e.g. `sha-d6b7d64`); the build is skipped and that exact image is redeployed
-- A "Check image exists" step (`docker manifest inspect`) stops typos before Render is touched
-- Rollbacks still go through the production approval gate
-- Summary labels each deploy "Rollback" or "Release"
-- Tested: rolled back to `sha-d6b7d64`, then forward to `sha-d9c6f5d`; Render showed both
-- Rolling back and forward are the same action with a different tag, and take seconds because nothing is rebuilt
+To roll back the backend, I run **Backend Deploy** with an older `sha-` tag. The workflow skips the build, but the deploy still needs my approval. The **Check image exists** step runs `docker manifest inspect` before calling Render, so a typo stops the workflow without changing the live service. If the tag exists, the workflow tells Render to deploy that exact image. The run summary says **Rollback** when I supply a tag and **Release** for a normal release. I tested both directions: first back to `sha-d6b7d64`, then forward to `sha-d9c6f5d`. I used the same action both times. It took seconds to request each deploy because neither image needed rebuilding.
 
 ![Rollback: entering an old image tag](screenshots/backend-rollback-run-input.png)
 ![Rollback run: build skipped, waiting for approval](screenshots/backend-rollback-waiting.png)
@@ -334,7 +274,7 @@ I chose Netlify because the deploy workflow can publish the `frontend-dist` arti
 | :---------------------- | :---------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------- |
 | Cost                    | A free Docker Personal account covers this public image.                                                                      | Public packages are free (GitHub, n.d.-c).                                                               |
 | Pull limits             | Per six hours: 100 unauthenticated pulls per IPv4 address or IPv6 /64, or 200 authenticated pulls on Personal (Docker, n.d.). | Public images can be pulled anonymously. GitHub’s registry docs don’t give a comparable six-hour figure. |
-| Publishing from Actions | The workflow logs in with `DOCKERHUB_USERNAME` and a separate `DOCKERHUB_TOKEN` secret.                                       | The workflow can publish its repo’s image with the built-in `GITHUB_TOKEN` (GitHub, n.d.-d).             |
+| Publishing from Actions | The workflow logs in with `DOCKERHUB_USERNAME` and a separate `DOCKERHUB_TOKEN` secret.                                       | The workflow can publish its repo’s image with the built-in `GITHUB_TOKEN` (GitHub, n.d.-e).             |
 | Fit with Render         | Render can pull the public image by tag without a registry login.                                                             | Render also supports public GHCR images, so this wasn’t a Docker Hub-only advantage (Render, n.d.-a).    |
 
 I chose Docker Hub because I’d used it in earlier work and already knew how to check which tags had been pushed. That gave me a straightforward way to follow a release: the `sha-` tag in the GitHub Actions summary is the same one I can look up on Docker Hub and pass to Render for a rollback. GHCR would have worked too, and it would have meant one less secret to manage. With Docker Hub, I used a separate read/write token with an expiry date instead of putting my account password in CI.
@@ -435,7 +375,8 @@ The next change I’d make is to add a `/version` endpoint that returns the comm
 - GitHub (n.d.-a) _Creating a custom 404 page for your GitHub Pages site_. Available at: https://docs.github.com/en/pages/getting-started-with-github-pages/creating-a-custom-404-page-for-your-github-pages-site (Accessed: 5 December 2026).
 - GitHub (n.d.-b) _How use of GitHub Actions is measured_. Available at: https://docs.github.com/en/billing/concepts/product-billing/github-actions (Accessed: 5 December 2026).
 - GitHub (n.d.-c) _How use of GitHub Packages is measured_. Available at: https://docs.github.com/en/billing/concepts/product-billing/github-packages (Accessed: 5 December 2026).
-- GitHub (n.d.-d) _Working with the Container registry_. Available at: https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry (Accessed: 5 December 2026).
+- GitHub (n.d.-d) _Secure use reference_. Available at: https://docs.github.com/en/actions/reference/security/secure-use (Accessed: 6 December 2026).
+- GitHub (n.d.-e) _Working with the Container registry_. Available at: https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry (Accessed: 5 December 2026).
 - GitLab (n.d.-a) _Compute minutes_. Available at: https://docs.gitlab.com/ci/pipelines/compute_minutes/ (Accessed: 5 December 2026).
 - GitLab (n.d.-b) _GitLab CI/CD for external repositories_. Available at: https://docs.gitlab.com/ci/ci_cd_for_external_repos/ (Accessed: 5 December 2026).
 - Google Cloud (n.d.-a) _Billing settings for services_. Available at: https://docs.cloud.google.com/run/docs/configuring/billing-settings (Accessed: 5 December 2026).
